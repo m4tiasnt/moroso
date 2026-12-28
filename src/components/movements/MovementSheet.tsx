@@ -4,7 +4,6 @@ import {
   Calendar,
   Check,
   ChevronDown,
-  ChevronLeft,
   ImagePlus,
   Minus,
   Paperclip,
@@ -1049,6 +1048,35 @@ function MovementSheetForm({
   // Progressive disclosure panel
   const [activePanel, setActivePanel] = useState<ExpandableSection>(null);
   const [showTypePicker, setShowTypePicker] = useState(false);
+  const [typeDirection, setTypeDirection] = useState<'left' | 'right' | null>(null);
+
+  const activeTypeIndex = Math.max(
+    0,
+    MOVEMENT_TYPE_TABS.findIndex((t) => t.value === movementType)
+  );
+
+  const handleSelectMovementType = (
+    nextType: MovementType,
+    options?: { revealPicker?: boolean; scrollToTop?: boolean }
+  ) => {
+    const nextIndex = MOVEMENT_TYPE_TABS.findIndex((t) => t.value === nextType);
+    if (nextIndex !== -1 && nextIndex !== activeTypeIndex) {
+      setTypeDirection(nextIndex > activeTypeIndex ? 'right' : 'left');
+    }
+    if (options?.revealPicker) {
+      setShowTypePicker(true);
+    }
+    if (nextType !== movementType) {
+      setMovementType(nextType);
+      setErrorMessage(null);
+      setActivePanel(null);
+    }
+    if (options?.scrollToTop) {
+      scrollBodyRef.current
+        ?.closest('.overflow-y-auto')
+        ?.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
 
   // Payers (EXPENSE)
   const [isMultiPayer, setIsMultiPayer] = useState<boolean>(
@@ -2251,35 +2279,65 @@ function MovementSheetForm({
         </button>
       }
     >
-      <div ref={scrollBodyRef} className="space-y-3.5">
-        {/* Botón discreto para volver a gasto cuando se abrió reembolso/ingreso */}
-        {!isEditing && !isLockedTransfer && movementType !== 'EXPENSE' && (
-          <div className="flex items-center">
-            <button
-              type="button"
-              onClick={() => {
-                setMovementType('EXPENSE');
-                setErrorMessage(null);
-                setActivePanel(null);
-              }}
-              className="pressable inline-flex min-h-[44px] items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/70 px-3 text-xs font-semibold text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
-            >
-              <ChevronLeft className="h-3.5 w-3.5" />
-              <span>Volver a gasto</span>
-            </button>
-          </div>
+      <div ref={scrollBodyRef}>
+        {/* Selector de tipo anclado arriba (colapsable suave, sin saltos al cambiar de tab) */}
+        {!isEditing && !isLockedTransfer && (
+          <Collapsible open={showTypePicker}>
+            <div className="pb-3.5">
+              <div
+                className="relative grid grid-cols-3 rounded-xl border border-[var(--border-subtle)]/70 bg-[var(--bg-subtle)] p-1"
+                role="tablist"
+                aria-label="Tipo de movimiento"
+              >
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-y-1 left-1 w-[calc((100%-0.5rem)/3)] rounded-lg bg-[var(--bg-surface)] shadow-sm segmented-indicator"
+                  style={{ transform: `translateX(${activeTypeIndex * 100}%)` }}
+                />
+                {MOVEMENT_TYPE_TABS.map((tab) => {
+                  const active = movementType === tab.value;
+                  return (
+                    <button
+                      key={tab.value}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => handleSelectMovementType(tab.value)}
+                      className={`relative z-10 min-h-[44px] rounded-lg text-xs font-bold transition-colors duration-150 ${
+                        active
+                          ? 'text-[var(--fg-primary)]'
+                          : 'text-[var(--fg-secondary)]'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </Collapsible>
         )}
 
         {/* Validation / submit error banner */}
         {errorMessage && (
           <div
             role="alert"
-            className="rounded-2xl border border-[var(--now-border)] bg-[var(--now-bg)] px-3.5 py-2.5 text-sm font-semibold text-[var(--now-fg)]"
+            className="mb-3.5 rounded-2xl border border-[var(--now-border)] bg-[var(--now-bg)] px-3.5 py-2.5 text-sm font-semibold text-[var(--now-fg)]"
           >
             {errorMessage}
           </div>
         )}
 
+        <div
+          key={movementType}
+          className={
+            typeDirection === 'right'
+              ? 'animate-view-from-right'
+              : typeDirection === 'left'
+                ? 'animate-view-from-left'
+                : undefined
+          }
+        >
         {/* ================= GASTO ================= */}
         {movementType === 'EXPENSE' && (
           <div className="space-y-3.5">
@@ -3088,52 +3146,41 @@ function MovementSheetForm({
             {renderMoreOptionsBlock()}
           </div>
         )}
+        </div>
 
-        {/* Selector discreto de tipo al pie (solo al crear) */}
+        {/* Acceso discreto de 1 toque a pago o ingreso al pie (solo al crear) */}
         {!isEditing && !isLockedTransfer && (
-          <div className="pt-0.5">
-            {!showTypePicker ? (
-              <div className="flex justify-center">
-                <button
-                  type="button"
-                  onClick={() => setShowTypePicker(true)}
-                  className="pressable min-h-[44px] rounded-full px-3 text-xs font-semibold text-[var(--fg-muted)] hover:text-[var(--fg-primary)]"
-                >
-                  ¿Anotar un pago entre personas o un ingreso?
-                </button>
-              </div>
-            ) : (
-              <div
-                className="grid grid-cols-3 gap-1 rounded-xl border border-[var(--border-subtle)]/70 bg-[var(--bg-subtle)] p-1"
-                role="tablist"
-                aria-label="Tipo de movimiento"
+          <Collapsible open={!showTypePicker}>
+            <div className="flex flex-wrap items-center justify-center gap-1.5 pt-3.5">
+              <button
+                type="button"
+                onClick={() =>
+                  handleSelectMovementType('TRANSFER', {
+                    revealPicker: true,
+                    scrollToTop: true,
+                  })
+                }
+                className="pressable min-h-[44px] rounded-full px-3 text-xs font-semibold text-[var(--fg-muted)] hover:text-[var(--fg-primary)]"
               >
-                {MOVEMENT_TYPE_TABS.map((tab) => {
-                  const active = movementType === tab.value;
-                  return (
-                    <button
-                      key={tab.value}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      onClick={() => {
-                        setMovementType(tab.value);
-                        setErrorMessage(null);
-                        setActivePanel(null);
-                      }}
-                      className={`pressable min-h-[44px] rounded-lg text-xs font-bold transition-colors ${
-                        active
-                          ? 'bg-[var(--bg-surface)] text-[var(--fg-primary)] shadow-sm'
-                          : 'text-[var(--fg-secondary)]'
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+                Anotar un pago
+              </button>
+              <span aria-hidden="true" className="text-xs text-[var(--border-strong)]">
+                ·
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  handleSelectMovementType('INCOME', {
+                    revealPicker: true,
+                    scrollToTop: true,
+                  })
+                }
+                className="pressable min-h-[44px] rounded-full px-3 text-xs font-semibold text-[var(--fg-muted)] hover:text-[var(--fg-primary)]"
+              >
+                Anotar un ingreso
+              </button>
+            </div>
+          </Collapsible>
         )}
       </div>
     </BottomSheet>
