@@ -1,32 +1,26 @@
-<div align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="design/moroso-brand/moroso-lockup-dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset="design/moroso-brand/moroso-lockup.svg" />
-    <img src="design/moroso-brand/moroso-lockup.svg" alt="Moroso" width="220" />
-  </picture>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="design/moroso-brand/moroso-lockup-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="design/moroso-brand/moroso-lockup.svg" />
+  <img src="design/moroso-brand/moroso-lockup.svg" alt="Moroso" width="300" />
+</picture>
 
-  <p><strong>Gastos compartidos en grupo, simples y sin vueltas.</strong></p>
+**Gastos compartidos en grupo, simples y sin vueltas.**
 
-  <p>
-    <a href="https://holamoroso.web.app"><strong>Abrir app</strong></a>
-    ·
-    <a href="https://holamoroso.web.app/demo"><strong>Probar demo</strong></a>
-  </p>
+[**Abrir app**](https://holamoroso.web.app) · [**Probar demo**](https://holamoroso.web.app/demo)
 
-  <p>
-    <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=white" alt="React" />
-    <img src="https://img.shields.io/badge/TypeScript-5.8-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" />
-    <img src="https://img.shields.io/badge/Vite-6-646CFF?style=flat-square&logo=vite&logoColor=white" alt="Vite" />
-    <img src="https://img.shields.io/badge/Tailwind_CSS-4-06B6D4?style=flat-square&logo=tailwindcss&logoColor=white" alt="Tailwind CSS" />
-    <img src="https://img.shields.io/badge/Firebase-11-DD2C00?style=flat-square&logo=firebase&logoColor=white" alt="Firebase" />
-    <a href="https://github.com/m4tiasnt/moroso/actions/workflows/ci.yml">
-      <img src="https://github.com/m4tiasnt/moroso/actions/workflows/ci.yml/badge.svg" alt="CI" />
-    </a>
-    <a href="./LICENSE">
-      <img src="https://img.shields.io/badge/Licencia-MIT-1E293B?style=flat-square" alt="Licencia MIT" />
-    </a>
-  </p>
-</div>
+<p>
+  <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=white" alt="React" />
+  <img src="https://img.shields.io/badge/TypeScript-5.8-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" />
+  <img src="https://img.shields.io/badge/Vite-6-646CFF?style=flat-square&logo=vite&logoColor=white" alt="Vite" />
+  <img src="https://img.shields.io/badge/Tailwind_CSS-4-06B6D4?style=flat-square&logo=tailwindcss&logoColor=white" alt="Tailwind CSS" />
+  <img src="https://img.shields.io/badge/Firebase-11-DD2C00?style=flat-square&logo=firebase&logoColor=white" alt="Firebase" />
+  <a href="https://github.com/m4tiasnt/moroso/actions/workflows/ci.yml">
+    <img src="https://github.com/m4tiasnt/moroso/actions/workflows/ci.yml/badge.svg" alt="CI" />
+  </a>
+  <a href="./LICENSE">
+    <img src="https://img.shields.io/badge/Licencia-MIT-1E293B?style=flat-square" alt="Licencia MIT" />
+  </a>
+</p>
 
 ---
 
