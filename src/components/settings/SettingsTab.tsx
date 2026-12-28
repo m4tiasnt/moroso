@@ -188,6 +188,7 @@ export function SettingsTab({
   const { theme, setTheme } = useLocalPreferences();
   const [section, setSection] = useState<SettingsSection>('profile');
   const [pendingIdentity, setPendingIdentity] = useState<Participant | null>(null);
+  const [identityPickerOpen, setIdentityPickerOpen] = useState(false);
 
   // Disparador oculto (5 toques en el pie) para restablecer sala de pruebas
   const [sandboxUnlocked, setSandboxUnlocked] = useState(false);
@@ -1030,88 +1031,11 @@ export function SettingsTab({
       {/* TAB 1: MI PERFIL (configuración personal) */}
       {section === 'profile' && (
         <div key="profile" role="tabpanel" className="animate-view-in space-y-6">
-          <section className="space-y-2">
-            <h3 className={SECTION_HEADING_CLASS}>Personal</h3>
-            <div className={CARD_CLASS}>
-              {/* ¿Quién sos? */}
-              <div className="p-4">
-                <p className="text-sm font-semibold text-[var(--fg-primary)]">
-                  ¿Quién sos?
-                </p>
-                <p className="mt-0.5 text-xs text-[var(--fg-muted)]">
-                  Mostramos tu saldo y tus pagos primero.
-                </p>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  {activeParticipants.map((p) => {
-                    const selected = p.id === myParticipantId;
-                    return (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => {
-                          if (!selected) {
-                            setPendingIdentity(p);
-                          }
-                        }}
-                        aria-pressed={selected}
-                        className={`pressable inline-flex min-h-[44px] items-center gap-2 rounded-full pl-1.5 pr-3.5 text-xs font-semibold ${
-                          selected
-                            ? 'bg-[var(--action-bg)] text-[var(--action-fg)] shadow-sm'
-                            : 'hover-surface bg-[var(--bg-subtle)] text-[var(--fg-primary)]'
-                        }`}
-                      >
-                        <ParticipantAvatar
-                          name={p.name}
-                          id={p.id}
-                          size="xs"
-                          className={selected ? 'ring-1 ring-[var(--action-fg)]/25' : ''}
-                        />
-                        <span>{p.name}</span>
-                        {selected && (
-                          <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Apariencia */}
-              <div className="p-4">
-                <p className="text-sm font-semibold text-[var(--fg-primary)]">
-                  Apariencia
-                </p>
-                <div className="mt-2.5 grid grid-cols-3 gap-1 rounded-full bg-[var(--bg-subtle)] p-1">
-                  {themeOptions.map((opt) => {
-                    const Icon = opt.icon;
-                    const active = theme === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => setTheme(opt.id)}
-                        aria-pressed={active}
-                        className={`pressable flex min-h-[44px] items-center justify-center gap-1.5 rounded-full text-xs font-semibold transition-colors ${
-                          active
-                            ? 'bg-[var(--bg-surface)] text-[var(--fg-primary)] shadow-sm'
-                            : 'text-[var(--fg-secondary)]'
-                        }`}
-                      >
-                        <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        <span>{opt.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          </section>
-
-          {/* Alias para cobrar (opcional) */}
+          {/* Alias / CBU para cobrar */}
           {myParticipant && (
             <section className="space-y-2">
               <h3 className={SECTION_HEADING_CLASS}>
-                Tus alias para cobrar (opcional)
+                Tu alias / CBU para cobrar
               </h3>
               <div className={CARD_CLASS}>
                 <div className="p-4">
@@ -1167,6 +1091,127 @@ export function SettingsTab({
               </div>
             </section>
           )}
+
+          <section className="space-y-2">
+            <h3 className={SECTION_HEADING_CLASS}>Personal</h3>
+            <div className={CARD_CLASS}>
+              {/* ¿Quién sos? */}
+              <div className="p-4">
+                {myParticipant && !identityPickerOpen ? (
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <ParticipantAvatar
+                        name={myParticipant.name}
+                        id={myParticipant.id}
+                        size="sm"
+                      />
+                      <div className="min-w-0">
+                        <p className="text-xs text-[var(--fg-muted)]">
+                          Tu perfil
+                        </p>
+                        <p className="truncate text-sm font-semibold text-[var(--fg-primary)]">
+                          {myParticipant.name}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      aria-expanded={identityPickerOpen}
+                      onClick={() => setIdentityPickerOpen(true)}
+                      className={SECONDARY_BTN_CLASS}
+                    >
+                      Cambiar
+                    </button>
+                  </div>
+                ) : (
+                  <div>
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-[var(--fg-primary)]">
+                          ¿Quién sos?
+                        </p>
+                        <p className="mt-0.5 text-xs text-[var(--fg-muted)]">
+                          Mostramos tu saldo y tus pagos primero.
+                        </p>
+                      </div>
+                      {myParticipant && (
+                        <button
+                          type="button"
+                          aria-expanded={identityPickerOpen}
+                          onClick={() => setIdentityPickerOpen(false)}
+                          className="pressable hover-surface min-h-[44px] shrink-0 rounded-xl px-3 text-xs font-semibold text-[var(--fg-secondary)]"
+                        >
+                          Listo
+                        </button>
+                      )}
+                    </div>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {activeParticipants.map((p) => {
+                        const selected = p.id === myParticipantId;
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => {
+                              if (!selected) {
+                                setPendingIdentity(p);
+                              }
+                            }}
+                            aria-pressed={selected}
+                            className={`pressable inline-flex min-h-[44px] items-center gap-2 rounded-full pl-1.5 pr-3.5 text-xs font-semibold ${
+                              selected
+                                ? 'bg-[var(--action-bg)] text-[var(--action-fg)] shadow-sm'
+                                : 'hover-surface bg-[var(--bg-subtle)] text-[var(--fg-primary)]'
+                            }`}
+                          >
+                            <ParticipantAvatar
+                              name={p.name}
+                              id={p.id}
+                              size="xs"
+                              className={selected ? 'ring-1 ring-[var(--action-fg)]/25' : ''}
+                            />
+                            <span>{p.name}</span>
+                            {selected && (
+                              <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Apariencia */}
+              <div className="p-4">
+                <p className="text-sm font-semibold text-[var(--fg-primary)]">
+                  Apariencia
+                </p>
+                <div className="mt-2.5 grid grid-cols-3 gap-1 rounded-full bg-[var(--bg-subtle)] p-1">
+                  {themeOptions.map((opt) => {
+                    const Icon = opt.icon;
+                    const active = theme === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setTheme(opt.id)}
+                        aria-pressed={active}
+                        className={`pressable flex min-h-[44px] items-center justify-center gap-1.5 rounded-full text-xs font-semibold transition-colors ${
+                          active
+                            ? 'bg-[var(--bg-surface)] text-[var(--fg-primary)] shadow-sm'
+                            : 'text-[var(--fg-secondary)]'
+                        }`}
+                      >
+                        <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>{opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </section>
 
           {/* Mis tarjetas personales (colapsado por defecto) */}
           <section className="space-y-2">
@@ -2037,6 +2082,7 @@ export function SettingsTab({
           if (pendingIdentity) {
             onChangeIdentity(pendingIdentity.id);
             onToast(`Ahora sos ${pendingIdentity.name}`);
+            setIdentityPickerOpen(false);
           }
           setPendingIdentity(null);
         }}

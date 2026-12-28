@@ -291,6 +291,19 @@ export function GroupPage({ demoMode = false }: GroupPageProps) {
     [demoMode, live, demoState.group.participants]
   );
 
+  const handleSaveOnboardingAlias = useCallback(
+    async (
+      participantId: string,
+      aliases: { paymentAlias: string; paymentAliasUsd: string }
+    ): Promise<void> => {
+      await handleUpdateParticipant(participantId, {
+        paymentAlias: aliases.paymentAlias.trim(),
+        paymentAliasUsd: aliases.paymentAliasUsd.trim(),
+      });
+    },
+    [handleUpdateParticipant]
+  );
+
   const handleUpdateSettings = useCallback(
     async (updates: UpdateGroupSettingsInput): Promise<void> => {
       if (!demoMode) return live.updateSettings(updates);
@@ -712,13 +725,14 @@ export function GroupPage({ demoMode = false }: GroupPageProps) {
     return null;
   }
 
-  // Onboarding de identidad (con opción de sumarse al grupo)
+  // Onboarding de identidad (con opción de sumarse al grupo y cargar alias/CBU)
   if (!myParticipant) {
     return (
       <IdentityPicker
         group={group}
         onSelect={handleSelectIdentity}
         onAddParticipant={handleAddParticipant}
+        onSaveAlias={handleSaveOnboardingAlias}
       />
     );
   }

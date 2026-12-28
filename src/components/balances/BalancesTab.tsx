@@ -6,13 +6,12 @@ import {
   ChevronDown,
   Copy,
 } from 'lucide-react';
-import { convertToBaseMinor, formatMoney } from '../../engine/money';
+import { formatMoney } from '../../engine/money';
 import {
   computeSettlement,
   type CurrencySettlementBucket,
   type SuggestedTransfer,
 } from '../../engine/settlement';
-import { getCachedExchangeRates } from '../../lib/exchangeRates';
 import {
   copyTextToClipboard,
   formatShortDate,
@@ -54,7 +53,6 @@ export function BalancesTab({
 }: BalancesTabProps) {
   const [scope, setScope] = useState<'MINE' | 'GROUP'>(myParticipantId ? 'MINE' : 'GROUP');
   const [selectedCurrency, setSelectedCurrency] = useState<CurrencyCode | 'ALL'>('ALL');
-  const [showApproxConversions, setShowApproxConversions] = useState(false);
 
   const effectiveScope: 'MINE' | 'GROUP' = myParticipantId ? scope : 'GROUP';
 
@@ -67,6 +65,7 @@ export function BalancesTab({
   // Desglose visual discreto y colapsable
   const [breakdownOpen, setBreakdownOpen] = useState(false);
   const [breakdownView, setBreakdownView] = useState<BreakdownView>('CATEGORY');
+  const [breakdownCurrencyState, setBreakdownCurrencyState] = useState<CurrencyCode | null>(null);
 
   const participantById = useMemo(() => {
     const map = new Map<string, Group['participants'][number]>();
@@ -109,100 +108,6 @@ export function BalancesTab({
 
   const recentMovements = useMemo(() => activeMovements.slice(0, 3), [activeMovements]);
 
-  // Estadísticas para el desglose visual (solo gastos activos)
-  const breakdown = useMemo(() => {
-    const activeExpenses = movements.filter(
-      (m): m is ExpenseMovement => m.deletedAt == null && m.type === 'EXPENSE'
-    );
-    const totalBaseMinor = activeExpenses.reduce((sum, m) => sum + m.baseAmountMinor, 0);
-
-    const methodById = new Map(group.paymentMethods.map((pm) => [pm.id, pm]));
-
-    const byCategory = new Map<string, number>();
-    const byPaymentMethod = new Map<
-      string,
-      { label: string; amountMinor: number }
-    >();
-    const byCurrency = new Map<
-      CurrencyCode,
-      { originalTotalMinor: number; baseTotalMinor: number }
-    >();
-
-    for (const exp of activeExpenses) {
-      byCategory.set(
-        exp.categoryId,
-        (byCategory.get(exp.categoryId) ?? 0) + exp.baseAmountMinor
-      );
-
-      const currEntry = byCurrency.get(exp.originalCurrency) ?? {
-        originalTotalMinor: 0,
-        baseTotalMinor: 0,
-      };
-      currEntry.originalTotalMinor += exp.originalAmountMinor;
-      currEntry.baseTotalMinor += exp.baseAmountMinor;
-      byCurrency.set(exp.originalCurrency, currEntry);
-
-      const payersOriginalSum = exp.payers.reduce((s, p) => s + p.amountMinor, 0);
-      if (payersOriginalSum > 0) {
-        let allocatedBaseSoFar = 0;
-        exp.payers.forEach((payer, idx) => {
-          const isLast = idx === exp.payers.length - 1;
-          const shareBase = isLast
-            ? exp.baseAmountMinor - allocatedBaseSoFar
-            : Math.round((exp.baseAmountMinor * payer.amountMinor) / payersOriginalSum);
-          allocatedBaseSoFar += shareBase;
-
-          const pm = methodById.get(payer.paymentMethodId);
-          const pmKey = payer.paymentMethodId || payer.liquidityTier;
-          const existing = byPaymentMethod.get(pmKey) ?? {
-            label: pm?.name ?? (payer.liquidityTier === 'DEFERRED' ? 'Tarjeta' : 'Contado'),
-            amountMinor: 0,
-          };
-          existing.amountMinor += shareBase;
-          byPaymentMethod.set(pmKey, existing);
-        });
-      }
-    }
-
-    const categories = Array.from(byCategory.entries())
-      .map(([catId, amountMinor]) => {
-        const cat = categoryById.get(catId);
-        return {
-          id: catId,
-          name: cat?.name ?? 'Otros',
-          icon: cat?.icon ?? 'Tag',
-          amountMinor,
-          percent: totalBaseMinor > 0 ? (amountMinor / totalBaseMinor) * 100 : 0,
-        };
-      })
-      .sort((a, b) => b.amountMinor - a.amountMinor);
-
-    const paymentMethods = Array.from(byPaymentMethod.entries())
-      .map(([id, data]) => ({
-        id,
-        ...data,
-        percent: totalBaseMinor > 0 ? (data.amountMinor / totalBaseMinor) * 100 : 0,
-      }))
-      .sort((a, b) => b.amountMinor - a.amountMinor)
-      .slice(0, 6);
-
-    const currencies = Array.from(byCurrency.entries())
-      .map(([code, data]) => ({
-        code,
-        ...data,
-        percent: totalBaseMinor > 0 ? (data.baseTotalMinor / totalBaseMinor) * 100 : 0,
-      }))
-      .sort((a, b) => b.baseTotalMinor - a.baseTotalMinor);
-
-    return {
-      expenseCount: activeExpenses.length,
-      totalBaseMinor,
-      categories,
-      paymentMethods,
-      currencies,
-    };
-  }, [movements, categoryById, group.paymentMethods]);
-
   const hasMultipleBuckets = settlement.buckets.length > 1;
   const effectiveSelectedCurrency: CurrencyCode | 'ALL' =
     selectedCurrency !== 'ALL' &&
@@ -226,48 +131,126 @@ export function BalancesTab({
     settlement.buckets[0]?.currency ??
     group.baseCurrency;
 
-  const cachedRatesToBase = useMemo(
-    () =>
-      getCachedExchangeRates(group.baseCurrency, 'bolsa', { allowStale: true })
-        ?.ratesToBase ?? null,
-    [group.baseCurrency]
-  );
+  const breakdownCurrency: CurrencyCode =
+    visibleBuckets.length === 1
+      ? (visibleBuckets[0]?.currency ?? fallbackCurrency)
+      : breakdownCurrencyState &&
+          visibleBuckets.some((b) => b.currency === breakdownCurrencyState)
+        ? breakdownCurrencyState
+        : (visibleBuckets[0]?.currency ?? fallbackCurrency);
 
-  const getReferenceRateToBase = (code: CurrencyCode): number | null => {
-    if (code === group.baseCurrency) return null;
-    const groupRate = group.exchangeRates[code];
-    if (typeof groupRate === 'number' && Number.isFinite(groupRate) && groupRate > 0) {
-      return groupRate;
-    }
-    const cachedRate = cachedRatesToBase?.[code];
-    if (typeof cachedRate === 'number' && Number.isFinite(cachedRate) && cachedRate > 0) {
-      return cachedRate;
-    }
-    return null;
-  };
+  // Estadísticas para el desglose visual (solo gastos activos, estrictamente por moneda sin fusionar)
+  const breakdown = useMemo(() => {
+    const visibleCurrencies = new Set(visibleBuckets.map((b) => b.currency));
+    const activeExpenses = movements.filter(
+      (m): m is ExpenseMovement =>
+        m.deletedAt == null &&
+        m.type === 'EXPENSE' &&
+        (visibleCurrencies.size === 0 || visibleCurrencies.has(m.originalCurrency))
+    );
 
-  const hasConvertibleForeignCurrency = visibleBuckets.some(
-    (bucket) =>
-      bucket.currency !== group.baseCurrency &&
-      getReferenceRateToBase(bucket.currency) !== null
-  );
+    const methodById = new Map(group.paymentMethods.map((pm) => [pm.id, pm]));
 
-  const formatApproxBase = (
-    amountMinor: number,
-    currency: CurrencyCode,
-    options?: { signed?: boolean }
-  ): string | null => {
-    if (!showApproxConversions || amountMinor === 0) return null;
-    const rate = getReferenceRateToBase(currency);
-    if (rate === null) return null;
-    const convertedAbs = convertToBaseMinor(Math.abs(amountMinor), rate);
-    if (convertedAbs === 0) return null;
-    if (options?.signed) {
-      const signedConverted = amountMinor < 0 ? -convertedAbs : convertedAbs;
-      return `≈ ${formatSignedMoney(signedConverted, group.baseCurrency)}`;
+    const byCurrency = new Map<
+      CurrencyCode,
+      { originalTotalMinor: number; expenseCount: number }
+    >();
+
+    for (const exp of activeExpenses) {
+      const currEntry = byCurrency.get(exp.originalCurrency) ?? {
+        originalTotalMinor: 0,
+        expenseCount: 0,
+      };
+      currEntry.originalTotalMinor += exp.originalAmountMinor;
+      currEntry.expenseCount += 1;
+      byCurrency.set(exp.originalCurrency, currEntry);
     }
-    return `≈ ${formatMoney(convertedAbs, group.baseCurrency)}`;
-  };
+
+    const currencyExpenses = activeExpenses.filter(
+      (m) => m.originalCurrency === breakdownCurrency
+    );
+    const totalOriginalMinor = currencyExpenses.reduce(
+      (sum, m) => sum + m.originalAmountMinor,
+      0
+    );
+
+    const byCategory = new Map<string, number>();
+    const byPaymentMethod = new Map<
+      string,
+      { label: string; amountMinor: number }
+    >();
+
+    for (const exp of currencyExpenses) {
+      byCategory.set(
+        exp.categoryId,
+        (byCategory.get(exp.categoryId) ?? 0) + exp.originalAmountMinor
+      );
+
+      const payersOriginalSum = exp.payers.reduce((s, p) => s + p.amountMinor, 0);
+      if (payersOriginalSum > 0) {
+        let allocatedOriginalSoFar = 0;
+        exp.payers.forEach((payer, idx) => {
+          const isLast = idx === exp.payers.length - 1;
+          const shareOriginal =
+            payersOriginalSum === exp.originalAmountMinor
+              ? payer.amountMinor
+              : isLast
+                ? exp.originalAmountMinor - allocatedOriginalSoFar
+                : Math.round(
+                    (exp.originalAmountMinor * payer.amountMinor) / payersOriginalSum
+                  );
+          allocatedOriginalSoFar += shareOriginal;
+
+          const pm = methodById.get(payer.paymentMethodId);
+          const pmKey = payer.paymentMethodId || payer.liquidityTier;
+          const existing = byPaymentMethod.get(pmKey) ?? {
+            label: pm?.name ?? (payer.liquidityTier === 'DEFERRED' ? 'Tarjeta' : 'Contado'),
+            amountMinor: 0,
+          };
+          existing.amountMinor += shareOriginal;
+          byPaymentMethod.set(pmKey, existing);
+        });
+      }
+    }
+
+    const categories = Array.from(byCategory.entries())
+      .map(([catId, amountMinor]) => {
+        const cat = categoryById.get(catId);
+        return {
+          id: catId,
+          name: cat?.name ?? 'Otros',
+          icon: cat?.icon ?? 'Tag',
+          amountMinor,
+          percent: totalOriginalMinor > 0 ? (amountMinor / totalOriginalMinor) * 100 : 0,
+        };
+      })
+      .sort((a, b) => b.amountMinor - a.amountMinor);
+
+    const paymentMethods = Array.from(byPaymentMethod.entries())
+      .map(([id, data]) => ({
+        id,
+        ...data,
+        percent: totalOriginalMinor > 0 ? (data.amountMinor / totalOriginalMinor) * 100 : 0,
+      }))
+      .sort((a, b) => b.amountMinor - a.amountMinor)
+      .slice(0, 6);
+
+    const currencies = Array.from(byCurrency.entries())
+      .map(([code, data]) => ({
+        code,
+        ...data,
+      }))
+      .sort((a, b) => b.expenseCount - a.expenseCount || a.code.localeCompare(b.code));
+
+    return {
+      totalExpenseCount: activeExpenses.length,
+      currencyExpenseCount: currencyExpenses.length,
+      totalOriginalMinor,
+      categories,
+      paymentMethods,
+      currencies,
+    };
+  }, [movements, categoryById, group.paymentMethods, visibleBuckets, breakdownCurrency]);
 
   const ambiguousDollarCurrencies = useMemo(() => {
     const allList = visibleBuckets.map((b) => b.currency);
@@ -372,8 +355,6 @@ export function BalancesTab({
       }
     };
 
-    const approxText = formatApproxBase(transfer.amountMinor, transfer.currency);
-
     return (
       <div
         key={`${transfer.liquidityTier}-${transfer.currency}-${transfer.fromParticipantId}-${transfer.toParticipantId}-${index}`}
@@ -413,11 +394,6 @@ export function BalancesTab({
               >
                 {formatMoney(transfer.amountMinor, transfer.currency)}
               </p>
-              {approxText && (
-                <p className="whitespace-nowrap text-[11px] font-semibold text-[var(--fg-muted)] tabular-nums">
-                  {approxText}
-                </p>
-              )}
             </div>
           </div>
         </div>
@@ -517,7 +493,6 @@ export function BalancesTab({
             {entries.map((entry) => {
               const isZero = entry.totalMinor === 0;
               const showCode = hasAmbiguousDollarSymbol(entry.currency);
-              const approxText = formatApproxBase(entry.totalMinor, entry.currency);
               return (
                 <div key={entry.currency} className="min-w-0">
                   <div className="flex items-baseline justify-between gap-x-1.5">
@@ -536,11 +511,6 @@ export function BalancesTab({
                       </span>
                     )}
                   </div>
-                  {approxText && (
-                    <p className="mt-0.5 truncate text-[11px] font-semibold text-[var(--fg-muted)] tabular-nums">
-                      {approxText}
-                    </p>
-                  )}
                 </div>
               );
             })}
@@ -675,21 +645,6 @@ export function BalancesTab({
             <span className="text-sm font-extrabold tracking-tight text-[var(--fg-primary)]">
               Resumen del grupo
             </span>
-          )}
-
-          {hasConvertibleForeignCurrency && (
-            <button
-              type="button"
-              onClick={() => setShowApproxConversions((prev) => !prev)}
-              aria-pressed={showApproxConversions}
-              className={`pressable inline-flex min-h-[44px] shrink-0 items-center whitespace-nowrap rounded-full border px-3 text-xs font-bold transition-colors ${
-                showApproxConversions
-                  ? 'border-[var(--action-bg)] bg-[var(--action-bg)] text-[var(--action-fg)]'
-                  : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
-              }`}
-            >
-              ≈ Ver aprox. en {group.baseCurrency}
-            </button>
           )}
         </div>
 
@@ -886,31 +841,20 @@ export function BalancesTab({
             </p>
           </div>
           <div className="shrink-0 space-y-1 text-right tabular-nums">
-            {buckets.map((bucket) => {
-              const approxText = formatApproxBase(
-                bucket.totalExpensesMinor,
-                bucket.currency
-              );
-              return (
-                <div key={bucket.currency}>
-                  <div className="flex items-baseline justify-end gap-1.5">
-                    <p className="shrink-0 whitespace-nowrap text-lg sm:text-xl font-extrabold tracking-tight text-[var(--fg-primary)] tabular-nums">
-                      {formatMoney(bucket.totalExpensesMinor, bucket.currency)}
-                    </p>
-                    {hasAmbiguousDollarSymbol(bucket.currency) && (
-                      <span className="text-[10px] font-extrabold tracking-wide text-[var(--fg-secondary)]">
-                        {bucket.currency}
-                      </span>
-                    )}
-                  </div>
-                  {approxText && (
-                    <p className="whitespace-nowrap text-[11px] font-semibold text-[var(--fg-muted)] tabular-nums">
-                      {approxText}
-                    </p>
+            {buckets.map((bucket) => (
+              <div key={bucket.currency}>
+                <div className="flex items-baseline justify-end gap-1.5">
+                  <p className="shrink-0 whitespace-nowrap text-lg sm:text-xl font-extrabold tracking-tight text-[var(--fg-primary)] tabular-nums">
+                    {formatMoney(bucket.totalExpensesMinor, bucket.currency)}
+                  </p>
+                  {hasAmbiguousDollarSymbol(bucket.currency) && (
+                    <span className="text-[10px] font-extrabold tracking-wide text-[var(--fg-secondary)]">
+                      {bucket.currency}
+                    </span>
                   )}
                 </div>
-              );
-            })}
+              </div>
+            ))}
           </div>
         </section>
 
@@ -1009,18 +953,6 @@ export function BalancesTab({
                               >
                                 {formatSignedMoney(row.netBalanceMinor, bucket.currency)}
                               </p>
-                              {(() => {
-                                const approxText = formatApproxBase(
-                                  row.netBalanceMinor,
-                                  bucket.currency,
-                                  { signed: true }
-                                );
-                                return approxText ? (
-                                  <p className="whitespace-nowrap text-[11px] font-semibold text-[var(--fg-muted)] tabular-nums">
-                                    {approxText}
-                                  </p>
-                                ) : null;
-                              })()}
                             </div>
                           </button>
                           <Collapsible open={isExpanded}>
@@ -1135,7 +1067,7 @@ export function BalancesTab({
         )}
 
         {/* Desglose de gastos (en vista Del grupo) */}
-        {effectiveScope === 'GROUP' && breakdown.expenseCount > 0 && (
+        {effectiveScope === 'GROUP' && breakdown.totalExpenseCount > 0 && (
           <section
             className="overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
             aria-label="Desglose de gastos"
@@ -1150,7 +1082,11 @@ export function BalancesTab({
                 Desglose de gastos
               </span>
               <span className="flex shrink-0 items-center gap-2 whitespace-nowrap text-xs font-bold text-[var(--fg-secondary)] tabular-nums">
-                {formatMoney(breakdown.totalBaseMinor, group.baseCurrency)}
+                {visibleBuckets.length === 1
+                  ? formatMoney(breakdown.totalOriginalMinor, breakdownCurrency)
+                  : `${breakdown.totalExpenseCount} ${
+                      breakdown.totalExpenseCount === 1 ? 'gasto' : 'gastos'
+                    }`}
                 <ChevronDown
                   className={`h-4 w-4 text-[var(--fg-muted)] transition-transform duration-200 ${
                     breakdownOpen ? 'rotate-180' : ''
@@ -1186,83 +1122,120 @@ export function BalancesTab({
                 ))}
               </div>
 
+              {visibleBuckets.length > 1 && breakdownView !== 'CURRENCY' && (
+                <div
+                  role="group"
+                  aria-label="Moneda del desglose"
+                  className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5"
+                >
+                  {visibleBuckets.map((bucket) => {
+                    const isSelected = breakdownCurrency === bucket.currency;
+                    return (
+                      <button
+                        key={bucket.currency}
+                        type="button"
+                        onClick={() => setBreakdownCurrencyState(bucket.currency)}
+                        aria-pressed={isSelected}
+                        className={`pressable min-h-[44px] shrink-0 rounded-full border px-3.5 text-xs font-bold transition-colors ${
+                          isSelected
+                            ? 'border-[var(--action-bg)] bg-[var(--action-bg)] text-[var(--action-fg)]'
+                            : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
+                        }`}
+                      >
+                        {bucket.currency}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
               {breakdownView === 'CATEGORY' && (
                 <div className="space-y-3">
-                  {breakdown.categories.map((cat) => (
-                    <div key={cat.id} className="space-y-1.5">
-                      <div className="flex items-center justify-between gap-2 text-xs">
-                        <span className="flex min-w-0 items-center gap-2 font-semibold text-[var(--fg-primary)]">
-                          <CategoryIcon
-                            name={cat.icon}
-                            className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]"
-                          />
-                          <span className="truncate">{cat.name}</span>
-                        </span>
-                        <span className="shrink-0 font-bold text-[var(--fg-primary)] tabular-nums">
-                          {formatMoney(cat.amountMinor, group.baseCurrency)}{' '}
-                          <span className="font-medium text-[var(--fg-muted)]">
-                            ({cat.percent.toFixed(0)}%)
+                  {breakdown.categories.length === 0 ? (
+                    <p className="py-2 text-center text-xs font-medium text-[var(--fg-muted)]">
+                      Sin gastos en {breakdownCurrency}
+                    </p>
+                  ) : (
+                    breakdown.categories.map((cat) => (
+                      <div key={cat.id} className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="flex min-w-0 items-center gap-2 font-semibold text-[var(--fg-primary)]">
+                            <CategoryIcon
+                              name={cat.icon}
+                              className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]"
+                            />
+                            <span className="truncate">{cat.name}</span>
                           </span>
-                        </span>
+                          <span className="shrink-0 font-bold text-[var(--fg-primary)] tabular-nums">
+                            {formatMoney(cat.amountMinor, breakdownCurrency)}{' '}
+                            <span className="font-medium text-[var(--fg-muted)]">
+                              ({cat.percent.toFixed(0)}%)
+                            </span>
+                          </span>
+                        </div>
+                        <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                          <div
+                            className="h-full rounded-full bg-[var(--action-bg)]"
+                            style={{ width: `${Math.max(2, cat.percent)}%` }}
+                          />
+                        </div>
                       </div>
-                      <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
-                        <div
-                          className="h-full rounded-full bg-[var(--action-bg)]"
-                          style={{ width: `${Math.max(2, cat.percent)}%` }}
-                        />
-                      </div>
-                    </div>
-                  ))}
+                    ))
+                  )}
                 </div>
               )}
 
               {breakdownView === 'PAYMENT' && (
                 <div className="space-y-3">
-                  {breakdown.paymentMethods.map((pm) => (
-                    <div key={pm.id} className="space-y-1.5">
-                      <div className="flex items-center justify-between gap-2 text-xs">
-                        <span className="min-w-0 truncate font-semibold text-[var(--fg-primary)]">
-                          {pm.label}
-                        </span>
-                        <span className="shrink-0 font-bold text-[var(--fg-primary)] tabular-nums">
-                          {formatMoney(pm.amountMinor, group.baseCurrency)}{' '}
-                          <span className="font-medium text-[var(--fg-muted)]">
-                            ({pm.percent.toFixed(0)}%)
+                  {breakdown.paymentMethods.length === 0 ? (
+                    <p className="py-2 text-center text-xs font-medium text-[var(--fg-muted)]">
+                      Sin gastos en {breakdownCurrency}
+                    </p>
+                  ) : (
+                    breakdown.paymentMethods.map((pm) => (
+                      <div key={pm.id} className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="min-w-0 truncate font-semibold text-[var(--fg-primary)]">
+                            {pm.label}
                           </span>
-                        </span>
+                          <span className="shrink-0 font-bold text-[var(--fg-primary)] tabular-nums">
+                            {formatMoney(pm.amountMinor, breakdownCurrency)}{' '}
+                            <span className="font-medium text-[var(--fg-muted)]">
+                              ({pm.percent.toFixed(0)}%)
+                            </span>
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                          <div
+                            className="h-full rounded-full bg-[var(--action-bg)]"
+                            style={{ width: `${Math.max(2, pm.percent)}%` }}
+                          />
+                        </div>
                       </div>
-                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
-                        <div
-                          className="h-full rounded-full bg-[var(--action-bg)]"
-                          style={{ width: `${Math.max(2, pm.percent)}%` }}
-                        />
-                      </div>
-                    </div>
-                  ))}
+                    ))
+                  )}
                 </div>
               )}
 
               {breakdownView === 'CURRENCY' && (
-                <div className="space-y-3">
+                <div className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
                   {breakdown.currencies.map((curr) => (
-                    <div key={curr.code} className="space-y-1.5">
-                      <div className="flex items-center justify-between gap-2 text-xs">
-                        <span className="font-bold text-[var(--fg-primary)]">
+                    <div
+                      key={curr.code}
+                      className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
+                    >
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className="font-extrabold text-[var(--fg-primary)]">
                           {curr.code}
                         </span>
-                        <span className="font-bold text-[var(--fg-primary)] tabular-nums">
-                          {formatMoney(curr.originalTotalMinor, curr.code)}{' '}
-                          <span className="font-medium text-[var(--fg-muted)]">
-                            ({curr.percent.toFixed(0)}%)
-                          </span>
+                        <span className="font-medium text-[var(--fg-muted)] tabular-nums">
+                          {curr.expenseCount}{' '}
+                          {curr.expenseCount === 1 ? 'gasto' : 'gastos'}
                         </span>
                       </div>
-                      <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
-                        <div
-                          className="h-full rounded-full bg-[var(--action-bg)]"
-                          style={{ width: `${Math.max(2, curr.percent)}%` }}
-                        />
-                      </div>
+                      <span className="shrink-0 font-bold text-[var(--fg-primary)] tabular-nums">
+                        {formatMoney(curr.originalTotalMinor, curr.code)}
+                      </span>
                     </div>
                   ))}
                 </div>
@@ -1324,17 +1297,6 @@ export function BalancesTab({
                   <p className="mt-0.5 whitespace-nowrap text-2xl sm:text-3xl font-extrabold tracking-tight text-[var(--fg-primary)] tabular-nums">
                     {formatMoney(payingTransfer.amountMinor, payingTransfer.currency)}
                   </p>
-                  {(() => {
-                    const approxText = formatApproxBase(
-                      payingTransfer.amountMinor,
-                      payingTransfer.currency
-                    );
-                    return approxText ? (
-                      <p className="mt-0.5 whitespace-nowrap text-xs font-semibold text-[var(--fg-muted)] tabular-nums">
-                        {approxText}
-                      </p>
-                    ) : null;
-                  })()}
                 </div>
                 <button
                   type="button"
