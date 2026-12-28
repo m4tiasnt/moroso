@@ -62,6 +62,7 @@ function formatPayersPhrase(names: string[]): string {
 export function ExpensesTab({
   group,
   movements,
+  myParticipantId,
   onSelectMovement,
   onQuickAdd,
 }: ExpensesTabProps) {
@@ -394,6 +395,19 @@ export function ExpensesTab({
                   let subtitle = '';
                   let primaryPayerId: string | null = null;
                   let primaryPayerName = '';
+                  let attribution: string | null = null;
+
+                  const creatorId =
+                    movement.createdBy && movement.createdBy !== 'anonymous'
+                      ? movement.createdBy
+                      : null;
+                  const creatorName = creatorId ? participantMap.get(creatorId) ?? null : null;
+                  const creatorLabel =
+                    creatorId && creatorName
+                      ? creatorId === myParticipantId
+                        ? 'vos'
+                        : creatorName
+                      : null;
 
                   if (movement.type === 'EXPENSE') {
                     const firstPayer = movement.payers[0];
@@ -404,10 +418,23 @@ export function ExpensesTab({
                     subtitle = formatPayersPhrase(
                       movement.payers.map((p) => getParticipantName(p.participantId))
                     );
+                    if (
+                      creatorLabel &&
+                      (movement.payers.length !== 1 ||
+                        movement.payers[0]?.participantId !== creatorId)
+                    ) {
+                      attribution = `Cargado por ${creatorLabel}`;
+                    }
                   } else if (movement.type === 'TRANSFER') {
                     subtitle = `${getParticipantName(movement.fromParticipantId)} → ${getParticipantName(movement.toParticipantId)}`;
+                    if (creatorLabel) {
+                      attribution = `Marcado por ${creatorLabel}`;
+                    }
                   } else {
                     subtitle = `Recibió ${getParticipantName(movement.receivedByParticipantId)}`;
+                    if (creatorLabel && movement.receivedByParticipantId !== creatorId) {
+                      attribution = `Cargado por ${creatorLabel}`;
+                    }
                   }
 
                   return (
@@ -449,13 +476,16 @@ export function ExpensesTab({
                         </div>
                         <p className="mt-0.5 truncate text-xs font-medium text-[var(--fg-secondary)]">
                           {subtitle}
+                          {attribution && (
+                            <span className="text-[var(--fg-muted)]"> · {attribution}</span>
+                          )}
                         </p>
                       </div>
 
                       {/* Right amount */}
                       <div className="flex shrink-0 flex-col items-end gap-1 text-right">
                         <p
-                          className={`text-sm font-extrabold tabular-nums ${
+                          className={`whitespace-nowrap text-sm font-extrabold tabular-nums ${
                             movement.type === 'INCOME'
                               ? 'text-[var(--later-fg)]'
                               : 'text-[var(--fg-primary)]'

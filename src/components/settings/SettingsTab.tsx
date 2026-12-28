@@ -26,6 +26,7 @@ import {
 } from '../../hooks/useLocalPreferences';
 import {
   fetchLiveExchangeRates,
+  shouldInvertRateDisplay,
   type ArgDollarType,
 } from '../../lib/exchangeRates';
 import {
@@ -106,29 +107,11 @@ function parsePositiveRate(raw: string): number | null {
   return Number.isFinite(num) && num > 0 ? num : null;
 }
 
-const SOFT_CURRENCIES = new Set<CurrencyCode>(['ARS', 'CLP', 'UYU', 'MXN', 'BRL']);
-
 const ARG_DOLLAR_OPTIONS: ReadonlyArray<{ id: ArgDollarType; label: string }> = [
   { id: 'bolsa', label: 'MEP' },
   { id: 'blue', label: 'Blue' },
   { id: 'oficial', label: 'Oficial' },
 ];
-
-function shouldInvertRateDisplay(
-  baseCurrency: CurrencyCode,
-  code: CurrencyCode,
-  rate?: number
-): boolean {
-  const base = baseCurrency.toUpperCase();
-  const target = code.toUpperCase();
-  if (base === 'USD' || base === 'EUR') {
-    if (SOFT_CURRENCIES.has(target)) return true;
-    if (typeof rate === 'number' && Number.isFinite(rate) && rate > 0 && rate < 1) {
-      return true;
-    }
-  }
-  return false;
-}
 
 function formatHumanRate(value: number): string {
   if (!Number.isFinite(value) || value <= 0) return '';
@@ -835,6 +818,17 @@ export function SettingsTab({
   const exchangeRatesCard = (
     <div className={CARD_CLASS}>
       <div className="space-y-3 p-4">
+        <div className="space-y-1">
+          <p className="text-sm font-semibold text-[var(--fg-primary)]">
+            Equivalencias aproximadas en {group.baseCurrency}
+          </p>
+          <p className="text-xs leading-relaxed text-[var(--fg-muted)]">
+            Son cotizaciones de referencia para ver otros gastos en{' '}
+            {group.baseCurrency}. Los saldos de cada moneda se arreglan por
+            separado (pesos con pesos, dólares con dólares).
+          </p>
+        </div>
+
         <div className="flex flex-wrap items-center justify-between gap-2">
           <button
             type="button"
@@ -879,8 +873,9 @@ export function SettingsTab({
           )}
         </div>
 
-        <p className="text-[11px] text-[var(--fg-muted)]">
-          Cotizaciones de referencia diarias. Podés editar cualquier valor a mano.
+        <p className="text-[11px] leading-relaxed text-[var(--fg-muted)]">
+          Se guardan en este dispositivo y se actualizan automáticamente hasta 2
+          veces por día. También podés actualizarlas o editarlas a mano.
         </p>
 
         {Object.keys(rateDrafts).length === 0 ? (
@@ -1518,10 +1513,10 @@ export function SettingsTab({
             </div>
           </section>
 
-          {/* 3. Monedas y cotizaciones (solo visible si el grupo usa más de una moneda) */}
+          {/* 3. Cotizaciones de referencia (solo visible si el grupo usa más de una moneda) */}
           {hasMultiCurrency && (
             <section className="space-y-2">
-              <h3 className={SECTION_HEADING_CLASS}>Monedas y cotizaciones</h3>
+              <h3 className={SECTION_HEADING_CLASS}>Cotizaciones de referencia</h3>
               {exchangeRatesCard}
             </section>
           )}
@@ -1558,7 +1553,9 @@ export function SettingsTab({
                   {/* Cotizaciones (si el grupo es de 1 sola moneda) */}
                   {!hasMultiCurrency && (
                     <div className="space-y-2">
-                      <h4 className={SECTION_HEADING_CLASS}>Monedas y cotizaciones</h4>
+                      <h4 className={SECTION_HEADING_CLASS}>
+                        Cotizaciones de referencia
+                      </h4>
                       {exchangeRatesCard}
                     </div>
                   )}
@@ -1567,22 +1564,29 @@ export function SettingsTab({
                   <div className="space-y-2">
                     <h4 className={SECTION_HEADING_CLASS}>Moneda base</h4>
                     <div className={CARD_CLASS}>
-                      <div className="flex items-center justify-between gap-3 p-4">
-                        <div>
-                          <p className="text-xs font-semibold text-[var(--fg-muted)]">
-                            Moneda base actual
-                          </p>
-                          <p className="mt-0.5 text-lg font-extrabold tracking-tight text-[var(--fg-primary)]">
-                            {group.baseCurrency}
-                          </p>
+                      <div className="space-y-2.5 p-4">
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-[var(--fg-muted)]">
+                              Moneda base actual
+                            </p>
+                            <p className="mt-0.5 text-lg font-extrabold tracking-tight text-[var(--fg-primary)]">
+                              {group.baseCurrency}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={handleOpenChangeBaseDialog}
+                            aria-label="Cambiar moneda base"
+                            className={SECONDARY_BTN_CLASS}
+                          >
+                            Cambiar
+                          </button>
                         </div>
-                        <button
-                          type="button"
-                          onClick={handleOpenChangeBaseDialog}
-                          className={SECONDARY_BTN_CLASS}
-                        >
-                          Cambiar moneda base
-                        </button>
+                        <p className="text-xs leading-relaxed text-[var(--fg-muted)]">
+                          Se usa por defecto al cargar gastos y para mostrar
+                          equivalencias aproximadas.
+                        </p>
                       </div>
                     </div>
                   </div>

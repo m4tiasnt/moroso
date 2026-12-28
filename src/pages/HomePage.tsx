@@ -17,6 +17,7 @@ import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { GroupIconBadge, ParticipantAvatar } from '../components/ui/ParticipantAvatar';
 import { FREQUENT_CURRENCIES } from '../constants/defaults';
 import { useLocalPreferences, type RecentGroup } from '../hooks/useLocalPreferences';
+import { fetchLiveExchangeRates } from '../lib/exchangeRates';
 import { isFirebaseConfigured } from '../lib/firebase';
 import { extractGroupCode } from '../lib/format';
 import { createGroup } from '../services/groupService';
@@ -184,10 +185,19 @@ export function HomePage() {
     setCreating(true);
 
     try {
+      let exchangeRates: Record<CurrencyCode, number> | undefined;
+      try {
+        const liveRates = await fetchLiveExchangeRates(parsedCurrency.data, []);
+        exchangeRates = liveRates.ratesToBase;
+      } catch {
+        // Offline o fallo de API: crear el grupo igualmente sin cotizaciones precargadas
+      }
+
       const created = await createGroup({
         name: trimmedName,
         baseCurrency: parsedCurrency.data,
         participants: finalParticipants.map((p) => p.name),
+        exchangeRates,
       });
 
       const chosenIndex = finalMyTempId

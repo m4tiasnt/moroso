@@ -12,7 +12,12 @@ import {
   X,
 } from 'lucide-react';
 import { LIQUIDITY_LABELS } from '../../constants/defaults';
-import { allocateMinorUnits, formatMoney } from '../../engine/money';
+import {
+  allocateMinorUnits,
+  convertToBaseMinor,
+  formatMoney,
+} from '../../engine/money';
+import { formatRatePairLabel } from '../../lib/exchangeRates';
 import { formatShortDate } from '../../lib/format';
 import { acquireScrollLock } from '../../lib/scrollLock';
 import type {
@@ -32,6 +37,7 @@ import { ParticipantAvatar } from '../ui/ParticipantAvatar';
 export interface MovementDetailSheetProps {
   movement: Movement | null;
   group: Group;
+  myParticipantId?: string | null;
   onClose: () => void;
   onEditMovement: (movement: Movement) => void;
   onDeleteMovement: (movementId: string) => Promise<void>;
@@ -45,13 +51,6 @@ const SPLIT_MODE_LABELS: Record<SplitMode, string> = {
   PERCENT: 'Por porcentaje',
   SHARES: 'Por partes',
 };
-
-function formatExchangeRate(rate: number): string {
-  return new Intl.NumberFormat('es-AR', {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 4,
-  }).format(rate);
-}
 
 function getReceiptSrc(receipt: ReceiptDoc): string {
   if (receipt.dataBase64.startsWith('data:')) {
@@ -89,6 +88,7 @@ function computeSplitAllocations(
 export function MovementDetailSheet({
   movement,
   group,
+  myParticipantId = null,
   onClose,
   onEditMovement,
   onDeleteMovement,
@@ -215,6 +215,45 @@ export function MovementDetailSheet({
   const isMultiCurrency =
     movement !== null && movement.originalCurrency !== group.baseCurrency;
 
+  const referenceRate = useMemo(() => {
+    if (!isMultiCurrency || !movement) return null;
+    if (
+      Number.isFinite(movement.exchangeRate) &&
+      movement.exchangeRate > 0 &&
+      movement.exchangeRate !== 1
+    ) {
+      return movement.exchangeRate;
+    }
+    const groupRate = group.exchangeRates[movement.originalCurrency];
+    if (typeof groupRate === 'number' && Number.isFinite(groupRate) && groupRate > 0) {
+      return groupRate;
+    }
+    return null;
+  }, [isMultiCurrency, movement, group.exchangeRates]);
+
+  const referenceBaseMinor =
+    movement !== null && referenceRate !== null
+      ? referenceRate === movement.exchangeRate
+        ? movement.baseAmountMinor
+        : convertToBaseMinor(movement.originalAmountMinor, referenceRate)
+      : null;
+
+  const ratePairLabel =
+    movement !== null && referenceRate !== null
+      ? formatRatePairLabel(
+          referenceRate,
+          group.baseCurrency,
+          movement.originalCurrency
+        )
+      : '';
+
+  const creator = useMemo(() => {
+    if (!movement || !movement.createdBy || movement.createdBy === 'anonymous') {
+      return null;
+    }
+    return group.participants.find((p) => p.id === movement.createdBy) ?? null;
+  }, [movement, group.participants]);
+
   return (
     <>
       <BottomSheet
@@ -287,19 +326,18 @@ export function MovementDetailSheet({
                 {formatMoney(movement.originalAmountMinor, movement.originalCurrency)}
               </p>
 
-              {isMultiCurrency && (
-                <div className="mt-1.5 space-y-0.5 text-xs text-[var(--fg-secondary)] tabular-nums">
-                  <p>
-                    Equivalente:{' '}
-                    <span className="font-bold text-[var(--fg-primary)]">
-                      {formatMoney(movement.baseAmountMinor, group.baseCurrency)}
+              {referenceRate !== null && referenceBaseMinor !== null && (
+                <p className="mt-1.5 text-xs leading-relaxed text-[var(--fg-secondary)] tabular-nums">
+                  Referencia aprox.:{' '}
+                  <span className="whitespace-nowrap font-semibold text-[var(--fg-primary)]">
+                    ≈ {formatMoney(referenceBaseMinor, group.baseCurrency)}
+                  </span>
+                  {ratePairLabel && (
+                    <span className="whitespace-nowrap text-[var(--fg-muted)]">
+                      {' '}· {ratePairLabel}
                     </span>
-                  </p>
-                  <p className="text-[var(--fg-muted)]">
-                    1 {movement.originalCurrency} ={' '}
-                    {formatExchangeRate(movement.exchangeRate)} {group.baseCurrency}
-                  </p>
-                </div>
+                  )}
+                </p>
               )}
             </div>
 
@@ -488,6 +526,23 @@ export function MovementDetailSheet({
                 <p className="mt-1.5 whitespace-pre-wrap text-sm leading-relaxed text-[var(--fg-secondary)]">
                   {movement.notes}
                 </p>
+              </section>
+            )}
+
+            {/* Attribution */}
+            {creator && (
+              <section className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3">
+                <span className="shrink-0 text-xs font-bold tracking-wide text-[var(--fg-muted)] uppercase">
+                  {movement.type === 'TRANSFER' ? 'Marcado por' : 'Registrado por'}
+                </span>
+                <div className="flex min-w-0 items-center gap-2">
+                  <ParticipantAvatar name={creator.name} id={creator.id} size="xs" />
+                  <span className="truncate text-sm font-semibold text-[var(--fg-primary)]">
+                    {myParticipantId && creator.id === myParticipantId
+                      ? `${creator.name} (vos)`
+                      : creator.name}
+                  </span>
+                </div>
               </section>
             )}
 

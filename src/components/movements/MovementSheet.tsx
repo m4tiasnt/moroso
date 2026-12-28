@@ -13,7 +13,12 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { FREQUENT_CURRENCIES, LIQUIDITY_LABELS } from '../../constants/defaults';
+import {
+  FREQUENT_CURRENCIES,
+  LIQUIDITY_LABELS,
+  getDefaultCategoryId,
+  sortCategoriesByPriority,
+} from '../../constants/defaults';
 import {
   allocateMinorUnits,
   convertToBaseMinor,
@@ -22,6 +27,13 @@ import {
   normalizeNumericString,
   toMinorUnits,
 } from '../../engine/money';
+import {
+  formatDisplayRateInput,
+  formatRatePairLabel,
+  fromDisplayRate,
+  getCachedExchangeRates,
+  shouldInvertRateDisplay,
+} from '../../lib/exchangeRates';
 import {
   getTodayLocalDate,
   sortPaymentMethodsForParticipant,
@@ -125,10 +137,6 @@ function minorToInputString(minorUnits: number): string {
     return String(minorUnits / 100);
   }
   return fromMinorUnits(minorUnits).toFixed(2).replace('.', ',');
-}
-
-function formatRateInput(rate: number): string {
-  return String(rate).replace('.', ',');
 }
 
 function formatPercent(value: number): string {
@@ -393,21 +401,13 @@ function AmountHero({
 interface CurrencyPanelProps {
   group: Group;
   currency: CurrencyCode;
-  exchangeRateText: string;
-  amountMinor: number;
-  parsedRate: number | null;
   onSelectCurrency: (code: CurrencyCode) => void;
-  onExchangeRateTextChange: (value: string) => void;
 }
 
 function CurrencyPanel({
   group,
   currency,
-  exchangeRateText,
-  amountMinor,
-  parsedRate,
   onSelectCurrency,
-  onExchangeRateTextChange,
 }: CurrencyPanelProps) {
   const [customCode, setCustomCode] = useState('');
   const [customError, setCustomError] = useState<string | null>(null);
@@ -439,12 +439,6 @@ function CurrencyPanel({
     setCustomCode('');
   };
 
-  const isForeign = currency !== group.baseCurrency;
-  const baseEquiv =
-    isForeign && amountMinor > 0 && parsedRate !== null && parsedRate > 0
-      ? convertToBaseMinor(amountMinor, parsedRate)
-      : null;
-
   return (
     <div className="space-y-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/55 p-3">
       <div className="flex flex-wrap gap-1.5">
@@ -454,6 +448,7 @@ function CurrencyPanel({
             <button
               key={opt.code}
               type="button"
+              aria-pressed={selected}
               onClick={() => onSelectCurrency(opt.code)}
               className={`pressable min-h-[44px] rounded-xl border px-3 text-sm font-semibold ${
                 selected
@@ -501,39 +496,6 @@ function CurrencyPanel({
           Usar
         </button>
       </div>
-
-      {isForeign && (
-        <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-3">
-          <div className="flex items-center gap-2">
-            <label
-              htmlFor="exchange-rate-inline"
-              className="shrink-0 text-sm font-medium text-[var(--fg-secondary)]"
-            >
-              1 {currency} =
-            </label>
-            <input
-              id="exchange-rate-inline"
-              type="text"
-              inputMode="decimal"
-              value={exchangeRateText}
-              onChange={(e) => onExchangeRateTextChange(e.target.value)}
-              placeholder="Ej. 1200"
-              className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-right text-base font-bold text-[var(--fg-primary)] tabular-nums"
-            />
-            <span className="shrink-0 text-sm font-semibold text-[var(--fg-secondary)]">
-              {group.baseCurrency}
-            </span>
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-[var(--fg-muted)]">
-            <span>Solo aplica a este movimiento.</span>
-            {baseEquiv !== null && (
-              <span className="font-bold text-[var(--fg-primary)] tabular-nums">
-                Equivalente: {formatMoney(baseEquiv, group.baseCurrency)}
-              </span>
-            )}
-          </div>
-        </div>
-      )}
     </div>
   );
 }
@@ -830,6 +792,7 @@ function SplitEditor({
                         <button
                           key={val}
                           type="button"
+                          aria-pressed={isCurrent}
                           onClick={() => onShareChange(p.id, val)}
                           className={`pressable min-h-[44px] min-w-[44px] rounded-lg border px-2 text-xs font-semibold tabular-nums ${
                             isCurrent
@@ -896,6 +859,7 @@ function MovementSheetForm({
   onToast,
 }: MovementSheetFormProps) {
   const isEditing = editingMovement != null;
+  const isLockedTransfer = Boolean(initialTransfer && !editingMovement);
   const amountInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const scrollBodyRef = useRef<HTMLDivElement | null>(null);
@@ -1009,13 +973,36 @@ function MovementSheetForm({
   });
 
   const [exchangeRateText, setExchangeRateText] = useState<string>(() => {
-    if (editingMovement) return formatRateInput(editingMovement.exchangeRate);
-    if (initialTransfer) {
-      if (initialTransfer.currency === group.baseCurrency) return '1';
-      const r = group.exchangeRates[initialTransfer.currency];
-      return r ? formatRateInput(r) : '';
-    }
-    return '1';
+    const initialCurrency = editingMovement
+      ? editingMovement.originalCurrency
+      : initialTransfer
+        ? initialTransfer.currency
+        : group.baseCurrency;
+
+    if (initialCurrency === group.baseCurrency) return '1';
+
+    const editingRate =
+      editingMovement?.originalCurrency === initialCurrency &&
+      editingMovement.exchangeRate > 0 &&
+      editingMovement.exchangeRate !== 1
+        ? editingMovement.exchangeRate
+        : undefined;
+
+    const initialRateToBase =
+      editingRate ??
+      group.exchangeRates[initialCurrency] ??
+      getCachedExchangeRates(group.baseCurrency, 'bolsa', { allowStale: true })
+        ?.ratesToBase[initialCurrency];
+
+    if (initialRateToBase === undefined) return '';
+
+    const rateHint = editingRate ?? group.exchangeRates[initialCurrency];
+    const inverted = shouldInvertRateDisplay(
+      group.baseCurrency,
+      initialCurrency,
+      rateHint
+    );
+    return formatDisplayRateInput(initialRateToBase, inverted);
   });
 
   const [title, setTitle] = useState<string>(() => editingMovement?.title ?? '');
@@ -1023,9 +1010,14 @@ function MovementSheetForm({
   const [notes, setNotes] = useState<string>(() => editingMovement?.notes ?? '');
 
   // Categories (EXPENSE)
+  const sortedCategories = useMemo(
+    () => sortCategoriesByPriority(group.categories),
+    [group.categories]
+  );
+
   const [categoryId, setCategoryId] = useState<string>(() => {
     if (editingMovement?.type === 'EXPENSE') return editingMovement.categoryId;
-    return group.categories[0]?.id ?? 'cat_food';
+    return getDefaultCategoryId(group.categories);
   });
 
   // Progressive disclosure panel
@@ -1172,10 +1164,68 @@ function MovementSheetForm({
   }, [amountText]);
   const amountMinor = evalResult.ok && evalResult.minorUnits > 0 ? evalResult.minorUnits : 0;
 
-  const parsedRate = useMemo(() => {
+  const isRateInverted = useMemo(() => {
+    const editingRate =
+      editingMovement?.originalCurrency === currency &&
+      editingMovement.exchangeRate > 0 &&
+      editingMovement.exchangeRate !== 1
+        ? editingMovement.exchangeRate
+        : undefined;
+    const rateHint = editingRate ?? group.exchangeRates[currency];
+    return shouldInvertRateDisplay(group.baseCurrency, currency, rateHint);
+  }, [group.baseCurrency, group.exchangeRates, currency, editingMovement]);
+
+  const parsedDisplayRate = useMemo(() => {
     if (currency === group.baseCurrency) return 1;
     return parsePositiveDecimal(exchangeRateText);
   }, [currency, group.baseCurrency, exchangeRateText]);
+
+  const parsedRate = useMemo(() => {
+    if (currency === group.baseCurrency) return 1;
+    if (parsedDisplayRate === null) return null;
+    return fromDisplayRate(parsedDisplayRate, isRateInverted);
+  }, [currency, group.baseCurrency, parsedDisplayRate, isRateInverted]);
+
+  const liveRateToBase = useMemo(() => {
+    if (currency === group.baseCurrency) return 1;
+    if (parsedDisplayRate === null) return null;
+    return isRateInverted ? 1 / parsedDisplayRate : parsedDisplayRate;
+  }, [currency, group.baseCurrency, parsedDisplayRate, isRateInverted]);
+
+  const cachedRateForCurrency = useMemo(() => {
+    if (currency === group.baseCurrency) return undefined;
+    const rate = getCachedExchangeRates(group.baseCurrency, 'bolsa', {
+      allowStale: true,
+    })?.ratesToBase[currency];
+    return typeof rate === 'number' && Number.isFinite(rate) && rate > 0
+      ? rate
+      : undefined;
+  }, [currency, group.baseCurrency]);
+
+  const groupRateForCurrency = useMemo(() => {
+    if (currency === group.baseCurrency) return undefined;
+    const rate = group.exchangeRates[currency];
+    return typeof rate === 'number' && Number.isFinite(rate) && rate > 0
+      ? rate
+      : undefined;
+  }, [currency, group.baseCurrency, group.exchangeRates]);
+
+  const referenceRateToBase = useMemo(() => {
+    if (currency === group.baseCurrency) return null;
+    if (liveRateToBase !== null && Number.isFinite(liveRateToBase) && liveRateToBase > 0) {
+      return liveRateToBase;
+    }
+    return groupRateForCurrency ?? cachedRateForCurrency ?? null;
+  }, [
+    currency,
+    group.baseCurrency,
+    liveRateToBase,
+    groupRateForCurrency,
+    cachedRateForCurrency,
+  ]);
+
+  const hasRealReferenceRate =
+    currency !== group.baseCurrency && referenceRateToBase !== null;
 
   const methodById = useMemo(() => {
     const map = new Map<string, PaymentMethod>();
@@ -1227,12 +1277,23 @@ function MovementSheetForm({
     setCurrency(code);
     if (code === group.baseCurrency) {
       setExchangeRateText('1');
-    } else if (editingMovement && code === editingMovement.originalCurrency) {
-      setExchangeRateText(formatRateInput(editingMovement.exchangeRate));
-    } else {
-      const savedRate = group.exchangeRates[code];
-      setExchangeRateText(savedRate ? formatRateInput(savedRate) : '');
+      return;
     }
+    const editingRate =
+      editingMovement?.originalCurrency === code &&
+      editingMovement.exchangeRate > 0 &&
+      editingMovement.exchangeRate !== 1
+        ? editingMovement.exchangeRate
+        : undefined;
+    const rateHint = editingRate ?? group.exchangeRates[code];
+    const nextInverted = shouldInvertRateDisplay(group.baseCurrency, code, rateHint);
+    const rateToUse =
+      rateHint ??
+      getCachedExchangeRates(group.baseCurrency, 'bolsa', { allowStale: true })
+        ?.ratesToBase[code];
+    setExchangeRateText(
+      rateToUse !== undefined ? formatDisplayRateInput(rateToUse, nextInverted) : ''
+    );
   };
 
   const handleSinglePayerChange = (participantId: string) => {
@@ -1507,14 +1568,24 @@ function MovementSheetForm({
       return;
     }
 
-    const effectiveRate = normalizedCurrency === group.baseCurrency ? 1 : parsedRate;
-    if (effectiveRate === null || !Number.isFinite(effectiveRate) || effectiveRate <= 0) {
-      showError(
-        `Ingresá una cotización válida para ${normalizedCurrency}.`,
-        'more'
-      );
-      return;
-    }
+    const cachedRate = getCachedExchangeRates(group.baseCurrency, 'bolsa', {
+      allowStale: true,
+    })?.ratesToBase[normalizedCurrency];
+    const groupRate = group.exchangeRates[normalizedCurrency];
+    const fallbackRate =
+      (typeof groupRate === 'number' && Number.isFinite(groupRate) && groupRate > 0
+        ? groupRate
+        : undefined) ??
+      (typeof cachedRate === 'number' && Number.isFinite(cachedRate) && cachedRate > 0
+        ? cachedRate
+        : undefined) ??
+      1;
+    const effectiveRate =
+      normalizedCurrency === group.baseCurrency
+        ? 1
+        : parsedRate !== null && Number.isFinite(parsedRate) && parsedRate > 0
+          ? parsedRate
+          : fallbackRate;
 
     if (!date.trim()) {
       showError('Elegí una fecha válida.', 'more');
@@ -1526,13 +1597,9 @@ function MovementSheetForm({
     let usedSelfMethodId: string | null = null;
 
     if (movementType === 'EXPENSE') {
-      const cleanTitle = title.trim();
-      if (!cleanTitle) {
-        showError('Escribí un título para el gasto.');
-        return;
-      }
-
-      const resolvedCategoryId = categoryId || group.categories[0]?.id || 'cat_other';
+      const resolvedCategoryId = categoryId || getDefaultCategoryId(group.categories);
+      const resolvedCategory = group.categories.find((c) => c.id === resolvedCategoryId);
+      const cleanTitle = title.trim() || resolvedCategory?.name || 'Gasto';
 
       let payers: PayerLine[];
       if (!isMultiPayer) {
@@ -1678,7 +1745,10 @@ function MovementSheetForm({
         notes: cleanNotes,
         fromParticipantId,
         toParticipantId,
-        allocation: 'AUTO',
+        allocation:
+          editingMovement?.type === 'TRANSFER'
+            ? editingMovement.allocation
+            : (initialTransfer?.allocation ?? 'AUTO'),
       };
     } else {
       const cleanTitle = title.trim();
@@ -1808,14 +1878,23 @@ function MovementSheetForm({
   const todayStr = getTodayLocalDate();
   const isForeignCurrency = currency !== group.baseCurrency;
 
+  const selectedCategory = useMemo(
+    () =>
+      sortedCategories.find((cat) => cat.id === categoryId) ?? sortedCategories[0],
+    [sortedCategories, categoryId]
+  );
+  const selectedCategoryName = selectedCategory?.name ?? 'Gasto';
+
   const moreSummaryText = (() => {
     const parts: string[] = [];
     if (date !== todayStr) {
       const [, m, d] = date.split('-');
       parts.push(d && m ? `${d}/${m}` : date);
     }
-    if (isForeignCurrency) {
-      parts.push(parsedRate ? `×${formatRateInput(parsedRate)}` : 'Cotización');
+    if (isForeignCurrency && hasRealReferenceRate && referenceRateToBase !== null) {
+      parts.push(
+        formatRatePairLabel(referenceRateToBase, group.baseCurrency, currency)
+      );
     }
     if (hasAnyReceipt) parts.push('Ticket');
     if (notes.trim()) parts.push('Nota');
@@ -1960,7 +2039,7 @@ function MovementSheetForm({
           aria-expanded={expanded}
           className="pressable hover-surface flex min-h-[52px] w-full items-center justify-between gap-3 px-3.5 text-left"
         >
-          <span className="flex items-center gap-2.5 text-sm font-semibold text-[var(--fg-secondary)]">
+          <span className="flex shrink-0 items-center gap-2.5 text-sm font-semibold text-[var(--fg-secondary)]">
             <SlidersHorizontal className="h-4 w-4 shrink-0 text-[var(--fg-muted)]" />
             <span>Más opciones</span>
           </span>
@@ -2025,11 +2104,11 @@ function MovementSheetForm({
                   htmlFor="exchange-rate-more"
                   className="text-xs font-bold text-[var(--fg-secondary)]"
                 >
-                  Cotización manual
+                  Cotización de referencia (opcional)
                 </label>
                 <div className="flex items-center gap-2">
                   <span className="shrink-0 text-sm font-medium text-[var(--fg-secondary)]">
-                    1 {currency} =
+                    1 {isRateInverted ? group.baseCurrency : currency} =
                   </span>
                   <input
                     id="exchange-rate-more"
@@ -2037,22 +2116,16 @@ function MovementSheetForm({
                     inputMode="decimal"
                     value={exchangeRateText}
                     onChange={(e) => setExchangeRateText(e.target.value)}
-                    placeholder="Ej. 1200"
+                    placeholder={isRateInverted ? 'Ej. 1659,5' : 'Ej. 1,09'}
                     className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-right text-base font-bold text-[var(--fg-primary)] tabular-nums"
                   />
                   <span className="shrink-0 text-sm font-semibold text-[var(--fg-secondary)]">
-                    {group.baseCurrency}
+                    {isRateInverted ? currency : group.baseCurrency}
                   </span>
                 </div>
-                {amountMinor > 0 && parsedRate !== null && parsedRate > 0 && (
-                  <p className="text-xs font-medium text-[var(--fg-muted)] tabular-nums">
-                    Equivalente:{' '}
-                    {formatMoney(
-                      convertToBaseMinor(amountMinor, parsedRate),
-                      group.baseCurrency
-                    )}
-                  </p>
-                )}
+                <p className="text-xs leading-relaxed text-[var(--fg-muted)]">
+                  Solo para ver equivalencias aproximadas. Los saldos se llevan por separado en cada moneda.
+                </p>
               </div>
             )}
 
@@ -2099,7 +2172,7 @@ function MovementSheetForm({
     >
       <div ref={scrollBodyRef} className="space-y-3.5">
         {/* Botón discreto para volver a gasto cuando se abrió reembolso/ingreso */}
-        {!isEditing && movementType !== 'EXPENSE' && (
+        {!isEditing && !isLockedTransfer && movementType !== 'EXPENSE' && (
           <div className="flex items-center">
             <button
               type="button"
@@ -2136,7 +2209,7 @@ function MovementSheetForm({
                 onAmountTextChange={setAmountText}
                 currency={currency}
                 baseCurrency={group.baseCurrency}
-                parsedRate={parsedRate}
+                parsedRate={hasRealReferenceRate ? referenceRateToBase : null}
                 evalResult={evalResult}
                 currencyExpanded={activePanel === 'currency'}
                 onToggleCurrency={() => togglePanel('currency')}
@@ -2144,61 +2217,58 @@ function MovementSheetForm({
               />
 
               <Collapsible open={activePanel === 'currency'}>
-                <div className="pt-3.5">
+                <div className="pt-2.5">
                   <CurrencyPanel
                     group={group}
                     currency={currency}
-                    exchangeRateText={exchangeRateText}
-                    amountMinor={amountMinor}
-                    parsedRate={parsedRate}
                     onSelectCurrency={handleSelectCurrency}
-                    onExchangeRateTextChange={setExchangeRateText}
                   />
                 </div>
               </Collapsible>
             </div>
 
-            {/* 3. Título justo debajo */}
-            <div>
-              <label htmlFor="expense-title" className="sr-only">
-                Título del gasto
-              </label>
-              <input
-                id="expense-title"
-                type="text"
-                maxLength={160}
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="¿Qué pagaste?"
-                className="min-h-[48px] w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 text-base font-semibold text-[var(--fg-primary)] placeholder:font-normal placeholder:text-[var(--fg-muted)] focus:border-[var(--fg-primary)] focus:outline-none"
-              />
-            </div>
+            {/* 3. Categoría primero en fila horizontal scrolleable + detalle opcional */}
+            <div className="space-y-2.5">
+              <div
+                className="no-scrollbar flex gap-1.5 overflow-x-auto pb-0.5"
+                role="group"
+                aria-label="Categoría del gasto"
+              >
+                {sortedCategories.map((cat) => {
+                  const selected = categoryId === cat.id;
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => setCategoryId(cat.id)}
+                      aria-pressed={selected}
+                      className={`pressable inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-xs font-semibold transition-colors ${
+                        selected
+                          ? 'border-[var(--action-bg)] bg-[var(--action-bg)] text-[var(--action-fg)]'
+                          : 'hover-surface border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--fg-secondary)]'
+                      }`}
+                    >
+                      <CategoryIcon name={cat.icon} className="h-3.5 w-3.5 shrink-0" />
+                      <span>{cat.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
 
-            {/* 3b. Categoría visible en fila horizontal scrolleable */}
-            <div
-              className="no-scrollbar flex gap-1.5 overflow-x-auto pb-0.5"
-              role="group"
-              aria-label="Categoría del gasto"
-            >
-              {group.categories.map((cat) => {
-                const selected = categoryId === cat.id;
-                return (
-                  <button
-                    key={cat.id}
-                    type="button"
-                    onClick={() => setCategoryId(cat.id)}
-                    aria-pressed={selected}
-                    className={`pressable inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-xs font-semibold transition-colors ${
-                      selected
-                        ? 'border-[var(--action-bg)] bg-[var(--action-bg)] text-[var(--action-fg)]'
-                        : 'hover-surface border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--fg-secondary)]'
-                    }`}
-                  >
-                    <CategoryIcon name={cat.icon} className="h-3.5 w-3.5 shrink-0" />
-                    <span>{cat.name}</span>
-                  </button>
-                );
-              })}
+              <div>
+                <label htmlFor="expense-title" className="sr-only">
+                  Detalle opcional del gasto
+                </label>
+                <input
+                  id="expense-title"
+                  type="text"
+                  maxLength={160}
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder={`Detalle (opcional · ${selectedCategoryName})`}
+                  className="min-h-[48px] w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 text-base font-semibold text-[var(--fg-primary)] placeholder:font-normal placeholder:text-[var(--fg-muted)] focus:border-[var(--fg-primary)] focus:outline-none"
+                />
+              </div>
             </div>
 
             {/* 4. Dos filas táctiles obvias: Pagó + Participan */}
@@ -2456,7 +2526,7 @@ function MovementSheetForm({
                 onAmountTextChange={setAmountText}
                 currency={currency}
                 baseCurrency={group.baseCurrency}
-                parsedRate={parsedRate}
+                parsedRate={hasRealReferenceRate ? referenceRateToBase : null}
                 evalResult={evalResult}
                 currencyExpanded={activePanel === 'currency'}
                 onToggleCurrency={() => togglePanel('currency')}
@@ -2464,82 +2534,131 @@ function MovementSheetForm({
               />
 
               <Collapsible open={activePanel === 'currency'}>
-                <div className="pt-3.5">
+                <div className="pt-2.5">
                   <CurrencyPanel
                     group={group}
                     currency={currency}
-                    exchangeRateText={exchangeRateText}
-                    amountMinor={amountMinor}
-                    parsedRate={parsedRate}
                     onSelectCurrency={handleSelectCurrency}
-                    onExchangeRateTextChange={setExchangeRateText}
                   />
                 </div>
               </Collapsible>
             </div>
 
-            <div className="space-y-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5">
-              {(
-                [
-                  {
-                    id: 'from',
-                    label: 'De quién',
-                    selectedId: fromParticipantId,
-                    onSelect: setFromParticipantId,
-                    showSwap: true,
-                  },
-                  {
-                    id: 'to',
-                    label: 'A quién',
-                    selectedId: toParticipantId,
-                    onSelect: setToParticipantId,
-                    showSwap: false,
-                  },
-                ] as const
-              ).map((section) => (
-                <div key={section.id} className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-[var(--fg-secondary)]">
-                      {section.label}
+            {isLockedTransfer ? (
+              <div className="flex items-center justify-between gap-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5">
+                <div className="min-w-0 flex-1 space-y-1">
+                  <span className="block text-[11px] font-bold uppercase tracking-wide text-[var(--fg-muted)]">
+                    De
+                  </span>
+                  <div className="flex min-w-0 items-center gap-2">
+                    <ParticipantAvatar
+                      name={participantById.get(fromParticipantId)?.name ?? '?'}
+                      id={fromParticipantId}
+                      size="sm"
+                    />
+                    <span className="truncate text-sm font-bold text-[var(--fg-primary)]">
+                      {participantById.get(fromParticipantId)?.name ?? 'Participante'}
                     </span>
-                    {section.showSwap && (
-                      <button
-                        type="button"
-                        onClick={handleSwapTransferParticipants}
-                        className="pressable hover-surface inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 text-xs font-semibold text-[var(--fg-primary)]"
-                        aria-label="Intercambiar quién paga y quién recibe"
-                      >
-                        <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Invertir</span>
-                      </button>
+                    {fromParticipantId === myParticipantId && (
+                      <span className="shrink-0 text-xs font-semibold text-[var(--fg-muted)]">
+                        (vos)
+                      </span>
                     )}
                   </div>
-                  <div className="flex flex-wrap gap-1.5" role="group" aria-label={section.label}>
-                    {visibleParticipants.map((p) => {
-                      const selected = section.selectedId === p.id;
-                      return (
-                        <button
-                          key={p.id}
-                          type="button"
-                          onClick={() => section.onSelect(p.id)}
-                          aria-pressed={selected}
-                          className={`pressable inline-flex min-h-[44px] items-center gap-2 rounded-full border px-3 text-xs font-semibold transition-colors ${
-                            selected
-                              ? 'border-[var(--action-bg)] bg-[var(--action-bg)] text-[var(--action-fg)]'
-                              : 'hover-surface border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--fg-primary)]'
-                          }`}
-                        >
-                          <ParticipantAvatar name={p.name} id={p.id} size="xs" />
-                          <span>
-                            {getParticipantLabel(p, myParticipantId, { markSelf: true })}
-                          </span>
-                        </button>
-                      );
-                    })}
+                </div>
+
+                <span
+                  aria-hidden="true"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--bg-subtle)] text-sm font-bold text-[var(--fg-secondary)]"
+                >
+                  →
+                </span>
+
+                <div className="min-w-0 flex-1 space-y-1 text-right">
+                  <span className="block text-[11px] font-bold uppercase tracking-wide text-[var(--fg-muted)]">
+                    Para
+                  </span>
+                  <div className="flex min-w-0 items-center justify-end gap-2">
+                    <span className="truncate text-sm font-bold text-[var(--fg-primary)]">
+                      {participantById.get(toParticipantId)?.name ?? 'Participante'}
+                    </span>
+                    {toParticipantId === myParticipantId && (
+                      <span className="shrink-0 text-xs font-semibold text-[var(--fg-muted)]">
+                        (vos)
+                      </span>
+                    )}
+                    <ParticipantAvatar
+                      name={participantById.get(toParticipantId)?.name ?? '?'}
+                      id={toParticipantId}
+                      size="sm"
+                    />
                   </div>
                 </div>
-              ))}
-            </div>
+              </div>
+            ) : (
+              <div className="space-y-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5">
+                {(
+                  [
+                    {
+                      id: 'from',
+                      label: 'De quién',
+                      selectedId: fromParticipantId,
+                      onSelect: setFromParticipantId,
+                      showSwap: true,
+                    },
+                    {
+                      id: 'to',
+                      label: 'A quién',
+                      selectedId: toParticipantId,
+                      onSelect: setToParticipantId,
+                      showSwap: false,
+                    },
+                  ] as const
+                ).map((section) => (
+                  <div key={section.id} className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[var(--fg-secondary)]">
+                        {section.label}
+                      </span>
+                      {section.showSwap && (
+                        <button
+                          type="button"
+                          onClick={handleSwapTransferParticipants}
+                          className="pressable hover-surface inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 text-xs font-semibold text-[var(--fg-primary)]"
+                          aria-label="Intercambiar quién paga y quién recibe"
+                        >
+                          <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Invertir</span>
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5" role="group" aria-label={section.label}>
+                      {visibleParticipants.map((p) => {
+                        const selected = section.selectedId === p.id;
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => section.onSelect(p.id)}
+                            aria-pressed={selected}
+                            className={`pressable inline-flex min-h-[44px] items-center gap-2 rounded-full border px-3 text-xs font-semibold transition-colors ${
+                              selected
+                                ? 'border-[var(--action-bg)] bg-[var(--action-bg)] text-[var(--action-fg)]'
+                                : 'hover-surface border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--fg-primary)]'
+                            }`}
+                          >
+                            <ParticipantAvatar name={p.name} id={p.id} size="xs" />
+                            <span>
+                              {getParticipantLabel(p, myParticipantId, { markSelf: true })}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
 
             {renderMoreOptionsBlock()}
           </div>
@@ -2554,7 +2673,7 @@ function MovementSheetForm({
                 onAmountTextChange={setAmountText}
                 currency={currency}
                 baseCurrency={group.baseCurrency}
-                parsedRate={parsedRate}
+                parsedRate={hasRealReferenceRate ? referenceRateToBase : null}
                 evalResult={evalResult}
                 currencyExpanded={activePanel === 'currency'}
                 onToggleCurrency={() => togglePanel('currency')}
@@ -2562,15 +2681,11 @@ function MovementSheetForm({
               />
 
               <Collapsible open={activePanel === 'currency'}>
-                <div className="pt-3.5">
+                <div className="pt-2.5">
                   <CurrencyPanel
                     group={group}
                     currency={currency}
-                    exchangeRateText={exchangeRateText}
-                    amountMinor={amountMinor}
-                    parsedRate={parsedRate}
                     onSelectCurrency={handleSelectCurrency}
-                    onExchangeRateTextChange={setExchangeRateText}
                   />
                 </div>
               </Collapsible>
@@ -2633,6 +2748,7 @@ function MovementSheetForm({
                           <button
                             key={p.id}
                             type="button"
+                            aria-pressed={selected}
                             onClick={() => setReceivedByParticipantId(p.id)}
                             className={`pressable inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-3 text-sm font-semibold ${
                               selected
@@ -2661,6 +2777,7 @@ function MovementSheetForm({
                             <button
                               key={tier}
                               type="button"
+                              aria-pressed={selected}
                               onClick={() => setIncomeLiquidityTier(tier)}
                               className={`pressable flex min-h-[44px] items-center justify-center gap-2 rounded-xl border px-3 text-xs font-bold ${
                                 selected
@@ -2734,7 +2851,7 @@ function MovementSheetForm({
         )}
 
         {/* Selector discreto de tipo al pie (solo al crear) */}
-        {!isEditing && (
+        {!isEditing && !isLockedTransfer && (
           <div className="pt-0.5">
             {!showTypePicker ? (
               <div className="flex justify-center">

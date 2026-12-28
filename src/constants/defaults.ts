@@ -8,14 +8,42 @@ export interface CurrencyMeta {
 }
 
 export const DEFAULT_CATEGORIES: ReadonlyArray<Category> = [
-  { id: 'cat_lodging', name: 'Alojamiento', icon: 'BedDouble', isDefault: true },
   { id: 'cat_food', name: 'Comida', icon: 'Utensils', isDefault: true },
+  { id: 'cat_groceries', name: 'Supermercado', icon: 'ShoppingCart', isDefault: true },
   { id: 'cat_transport', name: 'Transporte', icon: 'Car', isDefault: true },
   { id: 'cat_nightlife', name: 'Salidas', icon: 'Wine', isDefault: true },
-  { id: 'cat_groceries', name: 'Supermercado', icon: 'ShoppingCart', isDefault: true },
   { id: 'cat_shopping', name: 'Compras', icon: 'ShoppingBag', isDefault: true },
+  { id: 'cat_lodging', name: 'Alojamiento', icon: 'BedDouble', isDefault: true },
   { id: 'cat_other', name: 'Otros', icon: 'Tag', isDefault: true },
 ];
+
+const CATEGORY_PRIORITY_INDEX = new Map<string, number>(
+  DEFAULT_CATEGORIES.map((category, index) => [category.id, index])
+);
+const OTHER_CATEGORY_ID = 'cat_other';
+
+export function sortCategoriesByPriority(
+  categories: ReadonlyArray<Category>
+): Category[] {
+  const otherIndex =
+    CATEGORY_PRIORITY_INDEX.get(OTHER_CATEGORY_ID) ?? DEFAULT_CATEGORIES.length - 1;
+  return [...categories].sort((a, b) => {
+    const idxA = CATEGORY_PRIORITY_INDEX.get(a.id);
+    const idxB = CATEGORY_PRIORITY_INDEX.get(b.id);
+    const rankA = idxA === undefined ? otherIndex - 0.5 : idxA;
+    const rankB = idxB === undefined ? otherIndex - 0.5 : idxB;
+    return rankA - rankB;
+  });
+}
+
+export function getDefaultCategoryId(
+  categories: ReadonlyArray<Category>
+): string {
+  if (categories.some((c) => c.id === 'cat_food')) {
+    return 'cat_food';
+  }
+  return sortCategoriesByPriority(categories)[0]?.id ?? OTHER_CATEGORY_ID;
+}
 
 export const DEFAULT_GLOBAL_PAYMENT_METHODS: ReadonlyArray<PaymentMethod> = [
   {

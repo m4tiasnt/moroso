@@ -401,7 +401,7 @@ export function GroupPage({ demoMode = false }: GroupPageProps) {
         exchangeRate: rate,
         baseAmountMinor,
         hasReceipt: Boolean(receipt),
-        createdBy: demoState.myParticipantId,
+        createdBy: effectiveMyParticipantId ?? 'anonymous',
         createdAt: now,
         updatedAt: now,
         deletedAt: null,
@@ -416,7 +416,7 @@ export function GroupPage({ demoMode = false }: GroupPageProps) {
     [
       demoMode,
       live,
-      demoState.myParticipantId,
+      effectiveMyParticipantId,
       demoState.group.baseCurrency,
       demoState.group.exchangeRates,
     ]
@@ -1045,6 +1045,7 @@ export function GroupPage({ demoMode = false }: GroupPageProps) {
       <MovementDetailSheet
         movement={detailMovement}
         group={group}
+        myParticipantId={effectiveMyParticipantId}
         onClose={() => setDetailMovement(null)}
         onEditMovement={handleEditMovement}
         onDeleteMovement={handleSoftDeleteMovement}

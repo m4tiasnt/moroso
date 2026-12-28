@@ -6,12 +6,13 @@ import {
   ChevronDown,
   Copy,
 } from 'lucide-react';
-import { formatMoney } from '../../engine/money';
+import { convertToBaseMinor, formatMoney } from '../../engine/money';
 import {
   computeSettlement,
   type CurrencySettlementBucket,
   type SuggestedTransfer,
 } from '../../engine/settlement';
+import { getCachedExchangeRates } from '../../lib/exchangeRates';
 import {
   copyTextToClipboard,
   formatShortDate,
@@ -52,6 +53,8 @@ export function BalancesTab({
   onSelectMovement,
 }: BalancesTabProps) {
   const [scope, setScope] = useState<'MINE' | 'GROUP'>(myParticipantId ? 'MINE' : 'GROUP');
+  const [selectedCurrency, setSelectedCurrency] = useState<CurrencyCode | 'ALL'>('ALL');
+  const [showApproxConversions, setShowApproxConversions] = useState(false);
 
   const effectiveScope: 'MINE' | 'GROUP' = myParticipantId ? scope : 'GROUP';
 
@@ -201,13 +204,73 @@ export function BalancesTab({
   }, [movements, categoryById, group.paymentMethods]);
 
   const hasMultipleBuckets = settlement.buckets.length > 1;
+  const effectiveSelectedCurrency: CurrencyCode | 'ALL' =
+    selectedCurrency !== 'ALL' &&
+    settlement.buckets.some((b) => b.currency === selectedCurrency)
+      ? selectedCurrency
+      : 'ALL';
+
+  const visibleBuckets = useMemo(
+    () =>
+      effectiveSelectedCurrency === 'ALL'
+        ? settlement.buckets
+        : settlement.buckets.filter((b) => b.currency === effectiveSelectedCurrency),
+    [settlement.buckets, effectiveSelectedCurrency]
+  );
+
+  const hasMultipleVisibleBuckets = visibleBuckets.length > 1;
+
   const fallbackCurrency =
-    settlement.buckets.find((b) => b.currency === group.baseCurrency)?.currency ??
+    visibleBuckets.find((b) => b.currency === group.baseCurrency)?.currency ??
+    visibleBuckets[0]?.currency ??
     settlement.buckets[0]?.currency ??
     group.baseCurrency;
 
+  const cachedRatesToBase = useMemo(
+    () =>
+      getCachedExchangeRates(group.baseCurrency, 'bolsa', { allowStale: true })
+        ?.ratesToBase ?? null,
+    [group.baseCurrency]
+  );
+
+  const getReferenceRateToBase = (code: CurrencyCode): number | null => {
+    if (code === group.baseCurrency) return null;
+    const groupRate = group.exchangeRates[code];
+    if (typeof groupRate === 'number' && Number.isFinite(groupRate) && groupRate > 0) {
+      return groupRate;
+    }
+    const cachedRate = cachedRatesToBase?.[code];
+    if (typeof cachedRate === 'number' && Number.isFinite(cachedRate) && cachedRate > 0) {
+      return cachedRate;
+    }
+    return null;
+  };
+
+  const hasConvertibleForeignCurrency = visibleBuckets.some(
+    (bucket) =>
+      bucket.currency !== group.baseCurrency &&
+      getReferenceRateToBase(bucket.currency) !== null
+  );
+
+  const formatApproxBase = (
+    amountMinor: number,
+    currency: CurrencyCode,
+    options?: { signed?: boolean }
+  ): string | null => {
+    if (!showApproxConversions || amountMinor === 0) return null;
+    const rate = getReferenceRateToBase(currency);
+    if (rate === null) return null;
+    const convertedAbs = convertToBaseMinor(Math.abs(amountMinor), rate);
+    if (convertedAbs === 0) return null;
+    if (options?.signed) {
+      const signedConverted = amountMinor < 0 ? -convertedAbs : convertedAbs;
+      return `≈ ${formatSignedMoney(signedConverted, group.baseCurrency)}`;
+    }
+    return `≈ ${formatMoney(convertedAbs, group.baseCurrency)}`;
+  };
+
   const ambiguousDollarCurrencies = useMemo(() => {
-    const allList = settlement.buckets.map((b) => b.currency);
+    const allList = visibleBuckets.map((b) => b.currency);
     const result = new Set<CurrencyCode>();
     if (allList.length <= 1) return result;
 
@@ -229,7 +292,7 @@ export function BalancesTab({
       }
     }
     return result;
-  }, [settlement.buckets]);
+  }, [visibleBuckets]);
 
   const sortedBalancesByCurrency = useMemo(() => {
     const map = new Map<CurrencyCode, CurrencySettlementBucket['balances']>();
@@ -243,15 +306,15 @@ export function BalancesTab({
   }, [settlement.buckets]);
 
   const orderedGroupTransfers = useMemo(() => {
-    return settlement.buckets.flatMap((b) => b.transfers);
-  }, [settlement.buckets]);
+    return visibleBuckets.flatMap((b) => b.transfers);
+  }, [visibleBuckets]);
 
   const { myOutgoing, myIncoming, myTotalPending, otherCount } = useMemo(() => {
     const isMine = (t: SuggestedTransfer) =>
       myParticipantId != null &&
       (t.fromParticipantId === myParticipantId || t.toParticipantId === myParticipantId);
 
-    const allTransfers = settlement.buckets.flatMap((b) => b.transfers);
+    const allTransfers = visibleBuckets.flatMap((b) => b.transfers);
     const myAll = allTransfers.filter(isMine);
 
     return {
@@ -260,7 +323,7 @@ export function BalancesTab({
       myTotalPending: myAll.length,
       otherCount: allTransfers.length - myAll.length,
     };
-  }, [settlement.buckets, myParticipantId]);
+  }, [visibleBuckets, myParticipantId]);
 
   const hasAmbiguousDollarSymbol = (currency: CurrencyCode) =>
     ambiguousDollarCurrencies.has(currency);
@@ -309,6 +372,8 @@ export function BalancesTab({
       }
     };
 
+    const approxText = formatApproxBase(transfer.amountMinor, transfer.currency);
+
     return (
       <div
         key={`${transfer.liquidityTier}-${transfer.currency}-${transfer.fromParticipantId}-${transfer.toParticipantId}-${index}`}
@@ -336,7 +401,7 @@ export function BalancesTab({
                 </>
               )}
             </p>
-            <div className="mt-0.5 flex items-center gap-2">
+            <div className="mt-0.5 flex flex-col">
               <p
                 className={`shrink-0 whitespace-nowrap text-sm sm:text-base font-extrabold tracking-tight tabular-nums ${
                   isPaying
@@ -348,6 +413,11 @@ export function BalancesTab({
               >
                 {formatMoney(transfer.amountMinor, transfer.currency)}
               </p>
+              {approxText && (
+                <p className="whitespace-nowrap text-[11px] font-semibold text-[var(--fg-muted)] tabular-nums">
+                  {approxText}
+                </p>
+              )}
             </div>
           </div>
         </div>
@@ -362,7 +432,11 @@ export function BalancesTab({
     );
   };
 
-  const renderTransferList = (transfers: SuggestedTransfer[], emptyMessage: string) => {
+  const renderTransferList = (
+    transfers: SuggestedTransfer[],
+    emptyMessage: string,
+    showCurrencyHeaders = false
+  ) => {
     if (transfers.length === 0) {
       return (
         <p className="px-4 py-4 text-xs font-medium text-[var(--fg-muted)]">
@@ -371,9 +445,39 @@ export function BalancesTab({
       );
     }
 
+    if (!showCurrencyHeaders) {
+      return (
+        <div className="divide-y divide-[var(--border-subtle)]">
+          {transfers.map((t, i) => renderTransferRow(t, i))}
+        </div>
+      );
+    }
+
+    const groupedByCurrency = new Map<CurrencyCode, SuggestedTransfer[]>();
+    for (const transfer of transfers) {
+      const list = groupedByCurrency.get(transfer.currency) ?? [];
+      list.push(transfer);
+      groupedByCurrency.set(transfer.currency, list);
+    }
+
     return (
       <div className="divide-y divide-[var(--border-subtle)]">
-        {transfers.map((t, i) => renderTransferRow(t, i))}
+        {Array.from(groupedByCurrency.entries()).map(([currency, currencyTransfers]) => (
+          <div key={currency}>
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 px-4 py-1.5">
+              <span className="inline-flex items-center rounded-md bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] font-extrabold tracking-wide text-[var(--fg-primary)] ring-1 ring-[var(--border-subtle)]">
+                {currency}
+              </span>
+              <span className="text-[11px] font-semibold text-[var(--fg-muted)] tabular-nums">
+                {currencyTransfers.length}{' '}
+                {currencyTransfers.length === 1 ? 'pago' : 'pagos'}
+              </span>
+            </div>
+            <div className="divide-y divide-[var(--border-subtle)]">
+              {currencyTransfers.map((t, i) => renderTransferRow(t, i))}
+            </div>
+          </div>
+        ))}
       </div>
     );
   };
@@ -403,7 +507,7 @@ export function BalancesTab({
 
     return (
       <div
-        className={`flex min-w-0 flex-col justify-between rounded-2xl border p-4 ${cardSurface}`}
+        className={`flex min-w-0 flex-col justify-between overflow-hidden rounded-2xl border p-3.5 sm:p-4 ${cardSurface}`}
       >
         <div className="min-w-0">
           <p className={`text-xs font-extrabold ${titleColor}`}>
@@ -413,14 +517,15 @@ export function BalancesTab({
             {entries.map((entry) => {
               const isZero = entry.totalMinor === 0;
               const showCode = hasAmbiguousDollarSymbol(entry.currency);
+              const approxText = formatApproxBase(entry.totalMinor, entry.currency);
               return (
-                <div key={entry.currency}>
+                <div key={entry.currency} className="min-w-0">
                   <div className="flex items-baseline justify-between gap-x-1.5">
                     <p
-                      className={`leading-tight tracking-[-0.025em] tabular-nums whitespace-nowrap ${
+                      className={`truncate leading-tight tracking-[-0.025em] tabular-nums ${
                         isSingle
-                          ? 'text-[22px] sm:text-[26px]'
-                          : 'text-[18px] sm:text-[21px]'
+                          ? 'text-[20px] sm:text-[26px]'
+                          : 'text-[17px] sm:text-[21px]'
                       } ${isZero ? 'font-bold text-[var(--fg-muted)]/60' : `font-extrabold ${activeAmountColor}`}`}
                     >
                       {formatMoney(entry.totalMinor, entry.currency)}
@@ -431,6 +536,11 @@ export function BalancesTab({
                       </span>
                     )}
                   </div>
+                  {approxText && (
+                    <p className="mt-0.5 truncate text-[11px] font-semibold text-[var(--fg-muted)] tabular-nums">
+                      {approxText}
+                    </p>
+                  )}
                 </div>
               );
             })}
@@ -528,42 +638,98 @@ export function BalancesTab({
 
   const renderTopHeader = () => {
     return (
-      <div className="flex items-center justify-between gap-2">
-        {myParticipantId ? (
+      <div className="space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {myParticipantId ? (
+            <div
+              role="group"
+              aria-label="Alcance del resumen"
+              className="inline-flex shrink-0 items-center rounded-full bg-[var(--bg-subtle)] p-1"
+            >
+              <button
+                type="button"
+                onClick={() => setScope('MINE')}
+                aria-pressed={effectiveScope === 'MINE'}
+                className={`pressable min-h-[44px] rounded-full px-3.5 text-xs font-bold transition-colors ${
+                  effectiveScope === 'MINE'
+                    ? 'bg-[var(--bg-surface)] text-[var(--fg-primary)] shadow-[0_1px_2px_rgba(20,20,22,0.08)] ring-1 ring-black/[0.04] dark:ring-white/[0.08]'
+                    : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
+                }`}
+              >
+                Lo mío
+              </button>
+              <button
+                type="button"
+                onClick={() => setScope('GROUP')}
+                aria-pressed={effectiveScope === 'GROUP'}
+                className={`pressable min-h-[44px] rounded-full px-3.5 text-xs font-bold transition-colors ${
+                  effectiveScope === 'GROUP'
+                    ? 'bg-[var(--bg-surface)] text-[var(--fg-primary)] shadow-[0_1px_2px_rgba(20,20,22,0.08)] ring-1 ring-black/[0.04] dark:ring-white/[0.08]'
+                    : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
+                }`}
+              >
+                Del grupo
+              </button>
+            </div>
+          ) : (
+            <span className="text-sm font-extrabold tracking-tight text-[var(--fg-primary)]">
+              Resumen del grupo
+            </span>
+          )}
+
+          {hasConvertibleForeignCurrency && (
+            <button
+              type="button"
+              onClick={() => setShowApproxConversions((prev) => !prev)}
+              aria-pressed={showApproxConversions}
+              className={`pressable inline-flex min-h-[44px] shrink-0 items-center whitespace-nowrap rounded-full border px-3 text-xs font-bold transition-colors ${
+                showApproxConversions
+                  ? 'border-[var(--action-bg)] bg-[var(--action-bg)] text-[var(--action-fg)]'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
+              }`}
+            >
+              ≈ Ver aprox. en {group.baseCurrency}
+            </button>
+          )}
+        </div>
+
+        {hasMultipleBuckets && (
           <div
             role="group"
-            aria-label="Alcance del resumen"
-            className="inline-flex shrink-0 items-center rounded-full bg-[var(--bg-subtle)] p-1"
+            aria-label="Filtrar por moneda"
+            className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5"
           >
             <button
               type="button"
-              onClick={() => setScope('MINE')}
-              aria-pressed={effectiveScope === 'MINE'}
-              className={`pressable min-h-[44px] rounded-full px-4 text-xs font-bold transition-colors ${
-                effectiveScope === 'MINE'
-                  ? 'bg-[var(--bg-surface)] text-[var(--fg-primary)] shadow-[0_1px_2px_rgba(20,20,22,0.08)] ring-1 ring-black/[0.04] dark:ring-white/[0.08]'
-                  : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
+              onClick={() => setSelectedCurrency('ALL')}
+              aria-pressed={effectiveSelectedCurrency === 'ALL'}
+              className={`pressable min-h-[44px] shrink-0 rounded-full border px-4 text-xs font-bold transition-colors ${
+                effectiveSelectedCurrency === 'ALL'
+                  ? 'border-[var(--action-bg)] bg-[var(--action-bg)] text-[var(--action-fg)]'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
               }`}
             >
-              Lo mío
+              Todas
             </button>
-            <button
-              type="button"
-              onClick={() => setScope('GROUP')}
-              aria-pressed={effectiveScope === 'GROUP'}
-              className={`pressable min-h-[44px] rounded-full px-4 text-xs font-bold transition-colors ${
-                effectiveScope === 'GROUP'
-                  ? 'bg-[var(--bg-surface)] text-[var(--fg-primary)] shadow-[0_1px_2px_rgba(20,20,22,0.08)] ring-1 ring-black/[0.04] dark:ring-white/[0.08]'
-                  : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
-              }`}
-            >
-              Del grupo
-            </button>
+            {settlement.buckets.map((bucket) => {
+              const isSelected = effectiveSelectedCurrency === bucket.currency;
+              return (
+                <button
+                  key={bucket.currency}
+                  type="button"
+                  onClick={() => setSelectedCurrency(bucket.currency)}
+                  aria-pressed={isSelected}
+                  className={`pressable min-h-[44px] shrink-0 rounded-full border px-4 text-xs font-bold transition-colors ${
+                    isSelected
+                      ? 'border-[var(--action-bg)] bg-[var(--action-bg)] text-[var(--action-fg)]'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
+                  }`}
+                >
+                  {bucket.currency}
+                </button>
+              );
+            })}
           </div>
-        ) : (
-          <span className="text-sm font-extrabold tracking-tight text-[var(--fg-primary)]">
-            Resumen del grupo
-          </span>
         )}
       </div>
     );
@@ -605,7 +771,11 @@ export function BalancesTab({
                     {myOutgoing.length}
                   </span>
                 </div>
-                {renderTransferList(myOutgoing, 'No tenés pagos pendientes.')}
+                {renderTransferList(
+                  myOutgoing,
+                  'No tenés pagos pendientes.',
+                  hasMultipleVisibleBuckets
+                )}
               </div>
             )}
             {myIncoming.length > 0 && (
@@ -619,7 +789,11 @@ export function BalancesTab({
                     {myIncoming.length}
                   </span>
                 </div>
-                {renderTransferList(myIncoming, 'No tenés cobros pendientes.')}
+                {renderTransferList(
+                  myIncoming,
+                  'No tenés cobros pendientes.',
+                  hasMultipleVisibleBuckets
+                )}
               </div>
             )}
           </div>
@@ -711,22 +885,32 @@ export function BalancesTab({
               {activeMovements.length === 1 ? 'movimiento' : 'movimientos'}
             </p>
           </div>
-          <div className="shrink-0 text-right tabular-nums">
-            {buckets.map((bucket) => (
-              <div
-                key={bucket.currency}
-                className="flex items-baseline justify-end gap-1.5"
-              >
-                <p className="shrink-0 whitespace-nowrap text-lg sm:text-xl font-extrabold tracking-tight text-[var(--fg-primary)] tabular-nums">
-                  {formatMoney(bucket.totalExpensesMinor, bucket.currency)}
-                </p>
-                {hasAmbiguousDollarSymbol(bucket.currency) && (
-                  <span className="text-[10px] font-extrabold tracking-wide text-[var(--fg-secondary)]">
-                    {bucket.currency}
-                  </span>
-                )}
-              </div>
-            ))}
+          <div className="shrink-0 space-y-1 text-right tabular-nums">
+            {buckets.map((bucket) => {
+              const approxText = formatApproxBase(
+                bucket.totalExpensesMinor,
+                bucket.currency
+              );
+              return (
+                <div key={bucket.currency}>
+                  <div className="flex items-baseline justify-end gap-1.5">
+                    <p className="shrink-0 whitespace-nowrap text-lg sm:text-xl font-extrabold tracking-tight text-[var(--fg-primary)] tabular-nums">
+                      {formatMoney(bucket.totalExpensesMinor, bucket.currency)}
+                    </p>
+                    {hasAmbiguousDollarSymbol(bucket.currency) && (
+                      <span className="text-[10px] font-extrabold tracking-wide text-[var(--fg-secondary)]">
+                        {bucket.currency}
+                      </span>
+                    )}
+                  </div>
+                  {approxText && (
+                    <p className="whitespace-nowrap text-[11px] font-semibold text-[var(--fg-muted)] tabular-nums">
+                      {approxText}
+                    </p>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </section>
 
@@ -752,9 +936,9 @@ export function BalancesTab({
                   key={bucket.currency}
                   className="overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
                 >
-                  {hasMultipleBuckets && (
+                  {hasMultipleVisibleBuckets && (
                     <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 px-4 py-2">
-                      <span className="text-xs font-extrabold tracking-wide text-[var(--fg-primary)]">
+                      <span className="inline-flex items-center rounded-md bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] font-extrabold tracking-wide text-[var(--fg-primary)] ring-1 ring-[var(--border-subtle)]">
                         {bucket.currency}
                       </span>
                       <span className="text-[11px] font-semibold text-[var(--fg-secondary)] tabular-nums">
@@ -825,6 +1009,18 @@ export function BalancesTab({
                               >
                                 {formatSignedMoney(row.netBalanceMinor, bucket.currency)}
                               </p>
+                              {(() => {
+                                const approxText = formatApproxBase(
+                                  row.netBalanceMinor,
+                                  bucket.currency,
+                                  { signed: true }
+                                );
+                                return approxText ? (
+                                  <p className="whitespace-nowrap text-[11px] font-semibold text-[var(--fg-muted)] tabular-nums">
+                                    {approxText}
+                                  </p>
+                                ) : null;
+                              })()}
                             </div>
                           </button>
                           <Collapsible open={isExpanded}>
@@ -863,6 +1059,31 @@ export function BalancesTab({
                 No quedan transferencias pendientes.
               </p>
             </div>
+          ) : hasMultipleVisibleBuckets ? (
+            <div className="space-y-3">
+              {buckets
+                .filter((bucket) => bucket.transfers.length > 0)
+                .map((bucket) => (
+                  <div
+                    key={bucket.currency}
+                    className="overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                  >
+                    <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 px-4 py-2">
+                      <span className="inline-flex items-center rounded-md bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] font-extrabold tracking-wide text-[var(--fg-primary)] ring-1 ring-[var(--border-subtle)]">
+                        {bucket.currency}
+                      </span>
+                      <span className="text-[11px] font-semibold text-[var(--fg-secondary)] tabular-nums">
+                        {bucket.transfers.length}{' '}
+                        {bucket.transfers.length === 1 ? 'pago' : 'pagos'}
+                      </span>
+                    </div>
+                    {renderTransferList(
+                      bucket.transfers,
+                      'No quedan transferencias pendientes.'
+                    )}
+                  </div>
+                ))}
+            </div>
           ) : (
             <div className="overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
               {renderTransferList(
@@ -884,8 +1105,8 @@ export function BalancesTab({
       <div key={effectiveScope} className="animate-view-in space-y-5">
         {/* Dashboard unificado */}
         {effectiveScope === 'MINE'
-          ? renderMineDashboard(settlement.buckets)
-          : renderGroupDashboard(settlement.buckets)}
+          ? renderMineDashboard(visibleBuckets)
+          : renderGroupDashboard(visibleBuckets)}
 
         {/* Últimos movimientos (en vista Lo mío; oculto en desktop porque Movimientos vive al lado) */}
         {effectiveScope === 'MINE' && recentMovements.length > 0 && (
@@ -1100,9 +1321,20 @@ export function BalancesTab({
                   <p className="text-xs font-bold text-[var(--fg-secondary)]">
                     Monto a transferir
                   </p>
-                  <p className="mt-0.5 text-3xl font-extrabold tracking-tight text-[var(--fg-primary)] tabular-nums whitespace-nowrap">
+                  <p className="mt-0.5 whitespace-nowrap text-2xl sm:text-3xl font-extrabold tracking-tight text-[var(--fg-primary)] tabular-nums">
                     {formatMoney(payingTransfer.amountMinor, payingTransfer.currency)}
                   </p>
+                  {(() => {
+                    const approxText = formatApproxBase(
+                      payingTransfer.amountMinor,
+                      payingTransfer.currency
+                    );
+                    return approxText ? (
+                      <p className="mt-0.5 whitespace-nowrap text-xs font-semibold text-[var(--fg-muted)] tabular-nums">
+                        {approxText}
+                      </p>
+                    ) : null;
+                  })()}
                 </div>
                 <button
                   type="button"
