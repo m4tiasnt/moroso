@@ -1318,10 +1318,10 @@ export function BalancesTab({
                               </>
                             ) : (
                               <>
-                                Te debe{' '}
                                 <span className="font-bold text-[var(--fg-primary)]">
                                   {counterpartyName}
-                                </span>
+                                </span>{' '}
+                                te debe
                               </>
                             )
                           ) : isRowDebtor ? (
@@ -1343,10 +1343,10 @@ export function BalancesTab({
                             </span>
                           ) : (
                             <>
-                              Le debe{' '}
                               <span className="font-bold text-[var(--fg-primary)]">
                                 {counterpartyName}
-                              </span>
+                              </span>{' '}
+                              le debe
                             </>
                           )}
                         </p>
