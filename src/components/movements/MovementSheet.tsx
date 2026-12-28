@@ -5,9 +5,7 @@ import {
   Check,
   ChevronDown,
   ImagePlus,
-  Minus,
   Paperclip,
-  Plus,
   Search,
   SlidersHorizontal,
   Trash2,
@@ -53,7 +51,6 @@ import type {
   Participant,
   PayerLine,
   PaymentMethod,
-  SplitMode,
   TransferAllocation,
 } from '../../types/domain';
 import { BottomSheet } from '../ui/BottomSheet';
@@ -93,12 +90,11 @@ export interface MovementSheetProps {
 
 type ExpandableSection = 'currency' | 'payers' | 'split' | 'more' | null;
 type MultiPayerMode = 'EQUAL' | 'EXACT';
+type UiSplitMode = 'EQUAL' | 'EXACT';
 
-const SPLIT_MODE_OPTIONS: ReadonlyArray<{ value: SplitMode; label: string }> = [
+const SPLIT_MODE_OPTIONS: ReadonlyArray<{ value: UiSplitMode; label: string }> = [
   { value: 'EQUAL', label: 'Iguales' },
   { value: 'EXACT', label: 'Exacto' },
-  { value: 'PERCENT', label: '%' },
-  { value: 'SHARES', label: 'Partes' },
 ];
 
 const MOVEMENT_TYPE_TABS: ReadonlyArray<{ value: MovementType; label: string }> = [
@@ -137,20 +133,6 @@ function minorToInputString(minorUnits: number): string {
   return fromMinorUnits(minorUnits).toFixed(2).replace('.', ',');
 }
 
-function formatPercent(value: number): string {
-  return value.toLocaleString('es-AR', {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
-  });
-}
-
-function formatShares(value: number): string {
-  return value.toLocaleString('es-AR', {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
-  });
-}
-
 function parsePositiveDecimal(raw: string): number | null {
   const trimmed = raw.trim().replace(/\s+/g, '');
   if (!trimmed) return null;
@@ -158,19 +140,6 @@ function parsePositiveDecimal(raw: string): number | null {
     const normalized = normalizeNumericString(trimmed);
     const num = Number(normalized);
     if (!Number.isFinite(num) || num <= 0) return null;
-    return num;
-  } catch {
-    return null;
-  }
-}
-
-function parseNonNegativeDecimal(raw: string): number | null {
-  const trimmed = raw.trim().replace(/\s+/g, '');
-  if (!trimmed) return 0;
-  try {
-    const normalized = normalizeNumericString(trimmed);
-    const num = Number(normalized);
-    if (!Number.isFinite(num) || num < 0) return null;
     return num;
   } catch {
     return null;
@@ -205,47 +174,59 @@ function buildInitialBeneficiaryState(
   editingMovement: Movement | null | undefined,
   activeIds: ReadonlyArray<string>
 ): {
-  splitMode: SplitMode;
+  splitMode: UiSplitMode;
   selectedIds: string[];
   exactInputs: Record<string, string>;
-  percentInputs: Record<string, string>;
-  shareValues: Record<string, number>;
 } {
   const exactInputs: Record<string, string> = {};
-  const percentInputs: Record<string, string> = {};
-  const shareValues: Record<string, number> = {};
-
-  for (const id of activeIds) {
-    shareValues[id] = 1;
-  }
 
   if (
     editingMovement &&
     (editingMovement.type === 'EXPENSE' || editingMovement.type === 'INCOME')
   ) {
-    for (const id of activeIds) {
-      shareValues[id] = 0;
+    if (editingMovement.splitMode === 'PERCENT' || editingMovement.splitMode === 'SHARES') {
+      const positiveBeneficiaries = editingMovement.beneficiaries.filter((b) =>
+        editingMovement.splitMode === 'PERCENT'
+          ? (b.percent ?? 0) > 0
+          : (b.shares ?? 0) > 0
+      );
+      const sourceBeneficiaries =
+        positiveBeneficiaries.length > 0
+          ? positiveBeneficiaries
+          : editingMovement.beneficiaries;
+      const weights = sourceBeneficiaries.map((b) => ({
+        participantId: b.participantId,
+        weight:
+          editingMovement.splitMode === 'PERCENT'
+            ? (b.percent ?? 0)
+            : (b.shares ?? 0),
+      }));
+      const totalWeight = weights.reduce((acc, w) => acc + w.weight, 0);
+      const allocated =
+        editingMovement.originalAmountMinor > 0 && totalWeight > 0
+          ? allocateMinorUnits(editingMovement.originalAmountMinor, weights)
+          : {};
+      const selectedIds = sourceBeneficiaries.map((b) => b.participantId);
+      for (const id of selectedIds) {
+        exactInputs[id] = minorToInputString(allocated[id] ?? 0);
+      }
+      return {
+        splitMode: 'EXACT',
+        selectedIds,
+        exactInputs,
+      };
     }
-    const selectedIds = editingMovement.beneficiaries
-      .filter((b) => editingMovement.splitMode !== 'SHARES' || (b.shares ?? 0) > 0)
-      .map((b) => b.participantId);
+
+    const selectedIds = editingMovement.beneficiaries.map((b) => b.participantId);
     for (const b of editingMovement.beneficiaries) {
       if (b.amountMinor !== undefined) {
         exactInputs[b.participantId] = minorToInputString(b.amountMinor);
       }
-      if (b.percent !== undefined) {
-        percentInputs[b.participantId] = String(b.percent).replace('.', ',');
-      }
-      if (b.shares !== undefined) {
-        shareValues[b.participantId] = b.shares;
-      }
     }
     return {
-      splitMode: editingMovement.splitMode,
+      splitMode: editingMovement.splitMode === 'EXACT' ? 'EXACT' : 'EQUAL',
       selectedIds,
       exactInputs,
-      percentInputs,
-      shareValues,
     };
   }
 
@@ -253,8 +234,6 @@ function buildInitialBeneficiaryState(
     splitMode: 'EQUAL',
     selectedIds: [...activeIds],
     exactInputs,
-    percentInputs,
-    shareValues,
   };
 }
 
@@ -270,19 +249,6 @@ function getDefaultMethodForParticipant(
     participantId === selfParticipantId ? lastPaymentMethodId : null
   );
   return sorted[0];
-}
-
-function distributeEqualPercents(ids: ReadonlyArray<string>): Record<string, string> {
-  const result: Record<string, string> = {};
-  if (ids.length === 0) return result;
-  const baseHundredths = Math.floor(10000 / ids.length);
-  let leftover = 10000 - baseHundredths * ids.length;
-  for (const id of ids) {
-    const hundredths = baseHundredths + (leftover > 0 ? 1 : 0);
-    if (leftover > 0) leftover -= 1;
-    result[id] = (hundredths / 100).toFixed(2).replace(/\.00$/, '').replace('.', ',');
-  }
-  return result;
 }
 
 interface AmountHeroProps {
@@ -508,18 +474,14 @@ interface SplitEditorProps {
   myParticipantId: string | null;
   currency: CurrencyCode;
   amountMinor: number;
-  splitMode: SplitMode;
+  splitMode: UiSplitMode;
   selectedIds: ReadonlyArray<string>;
   exactInputs: Record<string, string>;
-  percentInputs: Record<string, string>;
-  shareValues: Record<string, number>;
-  onSplitModeChange: (mode: SplitMode) => void;
+  onSplitModeChange: (mode: UiSplitMode) => void;
   onToggleParticipant: (participantId: string) => void;
   onSelectAll: () => void;
   onSelectNone: () => void;
   onExactChange: (participantId: string, value: string) => void;
-  onPercentChange: (participantId: string, value: string) => void;
-  onShareChange: (participantId: string, value: number) => void;
 }
 
 function SplitEditor({
@@ -530,15 +492,11 @@ function SplitEditor({
   splitMode,
   selectedIds,
   exactInputs,
-  percentInputs,
-  shareValues,
   onSplitModeChange,
   onToggleParticipant,
   onSelectAll,
   onSelectNone,
   onExactChange,
-  onPercentChange,
-  onShareChange,
 }: SplitEditorProps) {
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
 
@@ -552,22 +510,7 @@ function SplitEditor({
     );
   }, [splitMode, amountMinor, selectedIds]);
 
-  const shareSummary = useMemo(() => {
-    if (splitMode !== 'SHARES') return null;
-    let totalWeight = 0;
-    const weights: Array<{ participantId: string; weight: number }> = [];
-    for (const id of selectedIds) {
-      const w = shareValues[id] ?? 1;
-      totalWeight += w;
-      weights.push({ participantId: id, weight: w });
-    }
-    const allocations =
-      amountMinor > 0 && totalWeight > 0 ? allocateMinorUnits(amountMinor, weights) : null;
-    return { totalWeight, allocations };
-  }, [splitMode, selectedIds, shareValues, amountMinor]);
-
   const exactSummary = useMemo(() => {
-    if (splitMode !== 'EXACT') return null;
     let sum = 0;
     let hasInvalid = false;
     for (const id of selectedIds) {
@@ -580,132 +523,77 @@ function SplitEditor({
     }
     const diff = amountMinor - sum;
     return { sum, diff, hasInvalid };
-  }, [splitMode, selectedIds, exactInputs, amountMinor]);
-
-  const percentSummary = useMemo(() => {
-    if (splitMode !== 'PERCENT') return null;
-    let sum = 0;
-    let hasInvalid = false;
-    for (const id of selectedIds) {
-      const parsed = parseNonNegativeDecimal(percentInputs[id] ?? '');
-      if (parsed === null || parsed > 100) {
-        hasInvalid = true;
-      } else {
-        sum += parsed;
-      }
-    }
-    const diff = 100 - sum;
-    return { sum, diff, hasInvalid };
-  }, [splitMode, selectedIds, percentInputs]);
+  }, [selectedIds, exactInputs, amountMinor]);
 
   return (
     <div className="space-y-2.5 border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)]/45 p-3">
-      {/* Segmented control: Iguales | Exacto | % | Partes */}
-      <div
-        className="grid grid-cols-4 gap-1 rounded-xl border border-[var(--border-subtle)]/70 bg-[var(--bg-subtle)] p-1"
-        role="tablist"
-        aria-label="Forma de repartir"
-      >
-        {SPLIT_MODE_OPTIONS.map((opt) => {
-          const active = splitMode === opt.value;
-          return (
-            <button
-              key={opt.value}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => onSplitModeChange(opt.value)}
-              className={`pressable min-h-[44px] rounded-lg px-1 text-xs font-bold transition-colors ${
-                active
-                  ? 'bg-[var(--bg-surface)] text-[var(--fg-primary)] shadow-sm'
-                  : 'text-[var(--fg-secondary)]'
+      <div>
+        {/* Segmented control: Iguales | Exacto */}
+        <div
+          className="relative grid grid-cols-2 rounded-xl border border-[var(--border-subtle)]/70 bg-[var(--bg-subtle)] p-1"
+          role="tablist"
+          aria-label="Forma de repartir"
+        >
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-1 left-1 w-[calc(50%-0.25rem)] rounded-lg bg-[var(--bg-surface)] shadow-sm segmented-indicator"
+            style={{ transform: `translateX(${splitMode === 'EXACT' ? 100 : 0}%)` }}
+          />
+          {SPLIT_MODE_OPTIONS.map((opt) => {
+            const active = splitMode === opt.value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => onSplitModeChange(opt.value)}
+                className={`relative z-10 min-h-[44px] rounded-lg px-2 text-xs font-bold transition-colors duration-150 ${
+                  active
+                    ? 'text-[var(--fg-primary)]'
+                    : 'text-[var(--fg-secondary)]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Live remaining/ready banner */}
+        <Collapsible open={splitMode === 'EXACT'}>
+          <div className="pt-2.5">
+            <div
+              className={`flex items-center justify-between rounded-xl border px-3 py-2 text-xs font-semibold tabular-nums ${
+                exactSummary.hasInvalid
+                  ? 'border-[var(--now-border)] bg-[var(--now-bg)] text-[var(--now-fg)]'
+                  : exactSummary.diff === 0 && amountMinor > 0
+                    ? 'border-[var(--later-border)] bg-[var(--later-bg)] text-[var(--later-fg)]'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--fg-secondary)]'
               }`}
             >
-              {opt.label}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Live remaining/ready banner */}
-      {splitMode === 'EXACT' && exactSummary && (
-        <div
-          className={`flex items-center justify-between rounded-xl border px-3 py-2 text-xs font-semibold tabular-nums ${
-            exactSummary.hasInvalid
-              ? 'border-[var(--now-border)] bg-[var(--now-bg)] text-[var(--now-fg)]'
-              : exactSummary.diff === 0 && amountMinor > 0
-                ? 'border-[var(--later-border)] bg-[var(--later-bg)] text-[var(--later-fg)]'
-                : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--fg-secondary)]'
-          }`}
-        >
-          <span>
-            {exactSummary.hasInvalid
-              ? 'Revisá los montos ingresados'
-              : amountMinor === 0 && exactSummary.sum === 0
-                ? 'Ingresá el importe total del gasto'
-                : exactSummary.diff === 0
-                  ? '✓ Total completo'
-                  : exactSummary.diff > 0
-                    ? `Faltan ${formatMoney(exactSummary.diff, currency)}`
-                    : `Sobran ${formatMoney(Math.abs(exactSummary.diff), currency)}`}
-          </span>
-          <span>{formatMoney(exactSummary.sum, currency)}</span>
-        </div>
-      )}
-
-      {splitMode === 'PERCENT' && percentSummary && (
-        <div
-          className={`flex items-center justify-between rounded-xl border px-3 py-2 text-xs font-semibold tabular-nums ${
-            percentSummary.hasInvalid
-              ? 'border-[var(--now-border)] bg-[var(--now-bg)] text-[var(--now-fg)]'
-              : Math.abs(percentSummary.diff) <= 1e-4
-                ? 'border-[var(--later-border)] bg-[var(--later-bg)] text-[var(--later-fg)]'
-                : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--fg-secondary)]'
-          }`}
-        >
-          <span>
-            {percentSummary.hasInvalid
-              ? 'Porcentaje inválido (0 a 100)'
-              : Math.abs(percentSummary.diff) <= 1e-4
-                ? '✓ Total 100%'
-                : percentSummary.diff > 0
-                  ? `Falta ${formatPercent(percentSummary.diff)}%`
-                  : `Sobra ${formatPercent(Math.abs(percentSummary.diff))}%`}
-          </span>
-          <span>{formatPercent(percentSummary.sum)}%</span>
-        </div>
-      )}
-
-      {splitMode === 'SHARES' && shareSummary && (
-        <div
-          className={`space-y-1.5 rounded-xl border px-3 py-2.5 text-xs ${
-            shareSummary.totalWeight <= 0
-              ? 'border-[var(--now-border)] bg-[var(--now-bg)] text-[var(--now-fg)]'
-              : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--fg-secondary)]'
-          }`}
-        >
-          <p className="leading-snug">
-            Asigná cuántas partes paga cada uno (ej. 2 = el doble que 1).
-          </p>
-          <div className="flex items-center justify-between pt-0.5 font-semibold tabular-nums">
-            <span>
-              {shareSummary.totalWeight <= 0 ? 'Asigná al menos 1 parte' : 'Total de partes'}
-            </span>
-            <span className="font-bold text-[var(--fg-primary)]">
-              {formatShares(shareSummary.totalWeight)}{' '}
-              {shareSummary.totalWeight === 1 ? 'parte' : 'partes'}
-            </span>
+              <span>
+                {exactSummary.hasInvalid
+                  ? 'Revisá los montos ingresados'
+                  : amountMinor === 0 && exactSummary.sum === 0
+                    ? 'Ingresá el importe total del gasto'
+                    : exactSummary.diff === 0
+                      ? '✓ Total completo'
+                      : exactSummary.diff > 0
+                        ? `Faltan ${formatMoney(exactSummary.diff, currency)}`
+                        : `Sobran ${formatMoney(Math.abs(exactSummary.diff), currency)}`}
+              </span>
+              <span>{formatMoney(exactSummary.sum, currency)}</span>
+            </div>
           </div>
-        </div>
-      )}
+        </Collapsible>
+      </div>
 
       {/* Large tappable participant rows */}
       <div className="divide-y divide-[var(--border-subtle)] overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
         {participants.map((p) => {
           const checked = selectedSet.has(p.id);
           const label = getParticipantLabel(p, myParticipantId, { markSelf: true });
-          const currentShares = checked ? (shareValues[p.id] ?? 1) : 0;
-          const shareUnit = currentShares === 1 ? 'parte' : 'partes';
 
           return (
             <div key={p.id}>
@@ -740,31 +628,6 @@ function SplitEditor({
                         </span>
                       )}
                     </span>
-                    {splitMode === 'SHARES' && (
-                      <span
-                        className={`block truncate text-xs tabular-nums ${
-                          checked && currentShares > 0
-                            ? 'font-medium text-[var(--fg-secondary)]'
-                            : 'font-medium text-[var(--fg-muted)]'
-                        }`}
-                      >
-                        {!checked || currentShares <= 0 ? (
-                          '0 partes · No participa'
-                        ) : (
-                          <>
-                            {formatShares(currentShares)} {shareUnit}
-                            {shareSummary?.allocations ? (
-                              <>
-                                {' · '}
-                                <span className="font-bold text-[var(--fg-primary)]">
-                                  {formatMoney(shareSummary.allocations[p.id] ?? 0, currency)}
-                                </span>
-                              </>
-                            ) : null}
-                          </>
-                        )}
-                      </span>
-                    )}
                   </span>
                 </button>
 
@@ -784,57 +647,6 @@ function SplitEditor({
                     aria-label={`Monto exacto para ${p.name}`}
                     className="min-h-[44px] w-28 shrink-0 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/55 px-2.5 text-right text-base font-bold text-[var(--fg-primary)] tabular-nums"
                   />
-                )}
-
-                {checked && splitMode === 'PERCENT' && (
-                  <div className="flex shrink-0 items-center gap-1">
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      value={percentInputs[p.id] ?? ''}
-                      onChange={(e) => onPercentChange(p.id, e.target.value)}
-                      placeholder="0"
-                      aria-label={`Porcentaje para ${p.name}`}
-                      className="min-h-[44px] w-20 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/55 px-2.5 text-right text-base font-bold text-[var(--fg-primary)] tabular-nums"
-                    />
-                    <span className="text-sm font-medium text-[var(--fg-muted)]">%</span>
-                  </div>
-                )}
-
-                {splitMode === 'SHARES' && (
-                  <div className="flex shrink-0 items-center gap-1">
-                    <button
-                      type="button"
-                      disabled={!checked || currentShares <= 0}
-                      onClick={() =>
-                        onShareChange(p.id, Math.max(0, Number((currentShares - 1).toFixed(2))))
-                      }
-                      className="pressable hover-surface flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 text-[var(--fg-primary)] disabled:opacity-35"
-                      aria-label={`Restar 1 parte a ${p.name}`}
-                    >
-                      <Minus className="h-4 w-4" />
-                    </button>
-                    <span
-                      className={`min-w-[2.25rem] text-center text-sm font-bold tabular-nums ${
-                        checked && currentShares > 0
-                          ? 'text-[var(--fg-primary)]'
-                          : 'text-[var(--fg-muted)]'
-                      }`}
-                      aria-live="polite"
-                    >
-                      {formatShares(currentShares)}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onShareChange(p.id, Number((currentShares + 1).toFixed(2)))
-                      }
-                      className="pressable hover-surface flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 text-[var(--fg-primary)]"
-                      aria-label={`Sumar 1 parte a ${p.name}`}
-                    >
-                      <Plus className="h-4 w-4" />
-                    </button>
-                  </div>
                 )}
               </div>
             </div>
@@ -1157,18 +969,12 @@ function MovementSheetForm({
   const [initialSplit] = useState(() =>
     buildInitialBeneficiaryState(editingMovement, activeParticipantIds)
   );
-  const [splitMode, setSplitMode] = useState<SplitMode>(initialSplit.splitMode);
+  const [splitMode, setSplitMode] = useState<UiSplitMode>(initialSplit.splitMode);
   const [selectedBeneficiaryIds, setSelectedBeneficiaryIds] = useState<string[]>(
     initialSplit.selectedIds
   );
   const [exactInputs, setExactInputs] = useState<Record<string, string>>(
     initialSplit.exactInputs
-  );
-  const [percentInputs, setPercentInputs] = useState<Record<string, string>>(
-    initialSplit.percentInputs
-  );
-  const [shareValues, setShareValues] = useState<Record<string, number>>(
-    initialSplit.shareValues
   );
 
   // Transfer fields
@@ -1311,7 +1117,7 @@ function MovementSheetForm({
   }, [isMultiPayer, multiPayerMode, amountMinor, multiPayerIds]);
 
   const multiPayerExactSummary = useMemo(() => {
-    if (!isMultiPayer || multiPayerMode !== 'EXACT') return null;
+    if (!isMultiPayer) return null;
     let sum = 0;
     let hasInvalid = false;
     for (const id of multiPayerIds) {
@@ -1323,7 +1129,7 @@ function MovementSheetForm({
       }
     }
     return { sum, diff: amountMinor - sum, hasInvalid };
-  }, [isMultiPayer, multiPayerMode, multiPayerIds, multiPayerAmountInputs, amountMinor]);
+  }, [isMultiPayer, multiPayerIds, multiPayerAmountInputs, amountMinor]);
 
   const togglePanel = (panel: ExpandableSection) => {
     setActivePanel((prev) => (prev === panel ? null : panel));
@@ -1423,7 +1229,7 @@ function MovementSheetForm({
     }
   };
 
-  const handleSplitModeChange = (nextMode: SplitMode) => {
+  const handleSplitModeChange = (nextMode: UiSplitMode) => {
     setSplitMode(nextMode);
     if (nextMode === 'EXACT' && amountMinor > 0 && selectedBeneficiaryIds.length > 0) {
       const allEmpty = selectedBeneficiaryIds.every((id) => !(exactInputs[id] ?? '').trim());
@@ -1438,83 +1244,24 @@ function MovementSheetForm({
         }
         setExactInputs(next);
       }
-    } else if (nextMode === 'PERCENT' && selectedBeneficiaryIds.length > 0) {
-      const allEmpty = selectedBeneficiaryIds.every((id) => !(percentInputs[id] ?? '').trim());
-      if (allEmpty) {
-        setPercentInputs((prev) => ({
-          ...prev,
-          ...distributeEqualPercents(selectedBeneficiaryIds),
-        }));
-      }
-    } else if (nextMode === 'SHARES') {
-      const selectedSet = new Set(selectedBeneficiaryIds);
-      setShareValues((prev) => {
-        const next = { ...prev };
-        for (const p of visibleParticipants) {
-          if (selectedSet.has(p.id)) {
-            if ((next[p.id] ?? 0) <= 0) next[p.id] = 1;
-          } else {
-            next[p.id] = 0;
-          }
-        }
-        return next;
-      });
     }
   };
 
   const handleToggleBeneficiary = (participantId: string) => {
-    const isCurrentlySelected = selectedBeneficiaryIds.includes(participantId);
     setSelectedBeneficiaryIds((prev) => {
       if (prev.includes(participantId)) {
         return prev.filter((id) => id !== participantId);
       }
       return [...prev, participantId];
     });
-    if (splitMode === 'SHARES') {
-      setShareValues((prev) => ({
-        ...prev,
-        [participantId]: isCurrentlySelected ? 0 : 1,
-      }));
-    }
-  };
-
-  const handleShareChange = (participantId: string, value: number) => {
-    const clamped = Math.max(0, value);
-    setShareValues((prev) => ({ ...prev, [participantId]: clamped }));
-    if (clamped <= 0) {
-      setSelectedBeneficiaryIds((prev) => prev.filter((id) => id !== participantId));
-    } else {
-      setSelectedBeneficiaryIds((prev) =>
-        prev.includes(participantId) ? prev : [...prev, participantId]
-      );
-    }
   };
 
   const handleSelectAllBeneficiaries = () => {
-    const ids = visibleParticipants.map((p) => p.id);
-    setSelectedBeneficiaryIds(ids);
-    if (splitMode === 'SHARES') {
-      setShareValues((prev) => {
-        const next = { ...prev };
-        for (const id of ids) {
-          if ((next[id] ?? 0) <= 0) next[id] = 1;
-        }
-        return next;
-      });
-    }
+    setSelectedBeneficiaryIds(visibleParticipants.map((p) => p.id));
   };
 
   const handleSelectNoBeneficiaries = () => {
     setSelectedBeneficiaryIds([]);
-    if (splitMode === 'SHARES') {
-      setShareValues((prev) => {
-        const next = { ...prev };
-        for (const p of visibleParticipants) {
-          next[p.id] = 0;
-        }
-        return next;
-      });
-    }
   };
 
   const handleReceiptChange = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -1585,69 +1332,27 @@ function MovementSheetForm({
       };
     }
 
-    if (splitMode === 'EXACT') {
-      let sum = 0;
-      const list: BeneficiarySplit[] = [];
-      for (const participantId of selectedBeneficiaryIds) {
-        const parsed = parseOptionalMinor(exactInputs[participantId] ?? '');
-        if (!parsed.ok) {
-          const name = participantById.get(participantId)?.name ?? 'un participante';
-          return { ok: false, message: `El monto exacto de ${name} no es válido.` };
-        }
-        sum += parsed.minor;
-        list.push({ participantId, amountMinor: parsed.minor });
-      }
-      if (sum !== originalAmountMinor) {
-        const diff = originalAmountMinor - sum;
-        return {
-          ok: false,
-          message:
-            diff > 0
-              ? `En el reparto faltan asignar ${formatMoney(diff, currency)}.`
-              : `En el reparto sobran ${formatMoney(-diff, currency)}.`,
-        };
-      }
-      return { ok: true, beneficiaries: list };
-    }
-
-    if (splitMode === 'PERCENT') {
-      let sum = 0;
-      const list: BeneficiarySplit[] = [];
-      for (const participantId of selectedBeneficiaryIds) {
-        const parsed = parseNonNegativeDecimal(percentInputs[participantId] ?? '');
-        if (parsed === null || parsed > 100) {
-          const name = participantById.get(participantId)?.name ?? 'un participante';
-          return { ok: false, message: `El porcentaje de ${name} debe estar entre 0 y 100.` };
-        }
-        sum += parsed;
-        list.push({ participantId, percent: parsed });
-      }
-      if (Math.abs(sum - 100) > 1e-4) {
-        const diff = 100 - sum;
-        return {
-          ok: false,
-          message:
-            diff > 0
-              ? `Los porcentajes deben sumar 100% (falta ${formatPercent(diff)}%).`
-              : `Los porcentajes deben sumar 100% (sobra ${formatPercent(-diff)}%).`,
-        };
-      }
-      return { ok: true, beneficiaries: list };
-    }
-
-    // SHARES
-    let totalShares = 0;
+    // EXACT
+    let sum = 0;
     const list: BeneficiarySplit[] = [];
     for (const participantId of selectedBeneficiaryIds) {
-      const shares = shareValues[participantId] ?? 0;
-      if (!Number.isFinite(shares) || shares < 0) {
-        return { ok: false, message: 'Las partes no pueden ser negativas.' };
+      const parsed = parseOptionalMinor(exactInputs[participantId] ?? '');
+      if (!parsed.ok) {
+        const name = participantById.get(participantId)?.name ?? 'un participante';
+        return { ok: false, message: `El monto exacto de ${name} no es válido.` };
       }
-      totalShares += shares;
-      list.push({ participantId, shares });
+      sum += parsed.minor;
+      list.push({ participantId, amountMinor: parsed.minor });
     }
-    if (totalShares <= 0) {
-      return { ok: false, message: 'Al menos una persona debe tener más de 0 partes.' };
+    if (sum !== originalAmountMinor) {
+      const diff = originalAmountMinor - sum;
+      return {
+        ok: false,
+        message:
+          diff > 0
+            ? `En el reparto faltan asignar ${formatMoney(diff, currency)}.`
+            : `En el reparto sobran ${formatMoney(-diff, currency)}.`,
+      };
     }
     return { ok: true, beneficiaries: list };
   };
@@ -1975,8 +1680,6 @@ function MovementSheetForm({
   const splitRowSummary = (() => {
     if (selectedBeneficiaryIds.length === 0) return 'Nadie seleccionado';
     if (splitMode === 'EXACT') return 'Montos exactos';
-    if (splitMode === 'PERCENT') return 'Porcentajes';
-    if (splitMode === 'SHARES') return 'Por partes';
     if (allActiveSelected) return `Todos (${selectedBeneficiaryIds.length})`;
     return `${selectedBeneficiaryIds.length} de ${visibleParticipants.length} personas`;
   })();
@@ -2473,58 +2176,69 @@ function MovementSheetForm({
                     </div>
                   ) : (
                     <div className="space-y-3">
-                      <div
-                        className="grid grid-cols-2 gap-1 rounded-full bg-[var(--bg-subtle)] p-1"
-                        role="tablist"
-                        aria-label="Modo de varios pagadores"
-                      >
-                        {(
-                          [
-                            { value: 'EQUAL', label: 'En partes iguales' },
-                            { value: 'EXACT', label: 'Montos exactos' },
-                          ] as const
-                        ).map((opt) => (
-                          <button
-                            key={opt.value}
-                            type="button"
-                            role="tab"
-                            aria-selected={multiPayerMode === opt.value}
-                            onClick={() => handleMultiPayerModeChange(opt.value)}
-                            className={`pressable min-h-[44px] rounded-full text-xs font-bold transition-colors ${
-                              multiPayerMode === opt.value
-                                ? 'bg-[var(--bg-surface)] text-[var(--fg-primary)] shadow-sm'
-                                : 'text-[var(--fg-secondary)]'
-                            }`}
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
-                      </div>
-
-                      {multiPayerMode === 'EXACT' && multiPayerExactSummary && (
+                      <div>
                         <div
-                          className={`flex min-h-[40px] items-center justify-between rounded-xl border px-3 py-2 text-xs font-bold tabular-nums ${
-                            multiPayerExactSummary.hasInvalid
-                              ? 'border-[var(--now-border)] bg-[var(--now-bg)] text-[var(--now-fg)]'
-                              : multiPayerExactSummary.diff === 0 && amountMinor > 0
-                                ? 'border-[var(--later-border)] bg-[var(--later-bg)] text-[var(--later-fg)]'
-                                : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--fg-secondary)]'
-                          }`}
+                          className="relative grid grid-cols-2 rounded-xl border border-[var(--border-subtle)]/70 bg-[var(--bg-subtle)] p-1"
+                          role="tablist"
+                          aria-label="Modo de varios pagadores"
                         >
-                          <span>
-                            {multiPayerExactSummary.hasInvalid
-                              ? 'Revisá los montos ingresados'
-                              : amountMinor === 0 && multiPayerExactSummary.sum === 0
-                                ? 'Ingresá el importe total del gasto'
-                                : multiPayerExactSummary.diff === 0
-                                  ? '✓ Total completo'
-                                  : multiPayerExactSummary.diff > 0
-                                    ? `Faltan ${formatMoney(multiPayerExactSummary.diff, currency)}`
-                                    : `Sobran ${formatMoney(Math.abs(multiPayerExactSummary.diff), currency)}`}
-                          </span>
-                          <span>{formatMoney(multiPayerExactSummary.sum, currency)}</span>
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-y-1 left-1 w-[calc(50%-0.25rem)] rounded-lg bg-[var(--bg-surface)] shadow-sm segmented-indicator"
+                            style={{
+                              transform: `translateX(${multiPayerMode === 'EXACT' ? 100 : 0}%)`,
+                            }}
+                          />
+                          {SPLIT_MODE_OPTIONS.map((opt) => {
+                            const active = multiPayerMode === opt.value;
+                            return (
+                              <button
+                                key={opt.value}
+                                type="button"
+                                role="tab"
+                                aria-selected={active}
+                                onClick={() => handleMultiPayerModeChange(opt.value)}
+                                className={`relative z-10 min-h-[44px] rounded-lg px-2 text-xs font-bold transition-colors duration-150 ${
+                                  active
+                                    ? 'text-[var(--fg-primary)]'
+                                    : 'text-[var(--fg-secondary)]'
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
                         </div>
-                      )}
+
+                        <Collapsible open={multiPayerMode === 'EXACT' && multiPayerExactSummary !== null}>
+                          {multiPayerExactSummary && (
+                            <div className="pt-3">
+                              <div
+                                className={`flex min-h-[40px] items-center justify-between rounded-xl border px-3 py-2 text-xs font-bold tabular-nums ${
+                                  multiPayerExactSummary.hasInvalid
+                                    ? 'border-[var(--now-border)] bg-[var(--now-bg)] text-[var(--now-fg)]'
+                                    : multiPayerExactSummary.diff === 0 && amountMinor > 0
+                                      ? 'border-[var(--later-border)] bg-[var(--later-bg)] text-[var(--later-fg)]'
+                                      : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--fg-secondary)]'
+                                }`}
+                              >
+                                <span>
+                                  {multiPayerExactSummary.hasInvalid
+                                    ? 'Revisá los montos ingresados'
+                                    : amountMinor === 0 && multiPayerExactSummary.sum === 0
+                                      ? 'Ingresá el importe total del gasto'
+                                      : multiPayerExactSummary.diff === 0
+                                        ? '✓ Total completo'
+                                        : multiPayerExactSummary.diff > 0
+                                          ? `Faltan ${formatMoney(multiPayerExactSummary.diff, currency)}`
+                                          : `Sobran ${formatMoney(Math.abs(multiPayerExactSummary.diff), currency)}`}
+                                </span>
+                                <span>{formatMoney(multiPayerExactSummary.sum, currency)}</span>
+                              </div>
+                            </div>
+                          )}
+                        </Collapsible>
+                      </div>
 
                       <div className="divide-y divide-[var(--border-subtle)] overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
                         {visibleParticipants.map((p) => {
@@ -2635,17 +2349,11 @@ function MovementSheetForm({
                   splitMode={splitMode}
                   selectedIds={selectedBeneficiaryIds}
                   exactInputs={exactInputs}
-                  percentInputs={percentInputs}
-                  shareValues={shareValues}
                   onSplitModeChange={handleSplitModeChange}
                   onToggleParticipant={handleToggleBeneficiary}
                   onSelectAll={handleSelectAllBeneficiaries}
                   onSelectNone={handleSelectNoBeneficiaries}
                   onExactChange={(id, val) => setExactInputs((prev) => ({ ...prev, [id]: val }))}
-                  onPercentChange={(id, val) =>
-                    setPercentInputs((prev) => ({ ...prev, [id]: val }))
-                  }
-                  onShareChange={handleShareChange}
                 />
               </Collapsible>
             </div>
@@ -3047,7 +2755,7 @@ function MovementSheetForm({
                             type="button"
                             aria-pressed={selected}
                             onClick={() => setReceivedByParticipantId(p.id)}
-                            className={`pressable inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-3 text-sm font-semibold ${
+                            className={`pressable inline-flex min-h-[44px] items-center gap-2 rounded-full border px-3 text-xs font-semibold transition-colors ${
                               selected
                                 ? 'border-[var(--action-bg)] bg-[var(--action-bg)] text-[var(--action-fg)]'
                                 : 'hover-surface border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--fg-primary)]'
@@ -3066,26 +2774,39 @@ function MovementSheetForm({
                       <span className="text-xs font-bold text-[var(--fg-secondary)]">
                         ¿Dónde entra?
                       </span>
-                      <div className="grid grid-cols-2 gap-1.5">
-                        {(['IMMEDIATE', 'DEFERRED'] as const).map((tier) => {
-                          const selected = incomeLiquidityTier === tier;
-                          const isNow = tier === 'IMMEDIATE';
+                      <div
+                        className="relative grid grid-cols-2 rounded-xl border border-[var(--border-subtle)]/70 bg-[var(--bg-subtle)] p-1"
+                        role="group"
+                        aria-label="Dónde entra el ingreso"
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-y-1 left-1 w-[calc(50%-0.25rem)] rounded-lg bg-[var(--bg-surface)] shadow-sm segmented-indicator"
+                          style={{
+                            transform: `translateX(${incomeLiquidityTier === 'DEFERRED' ? 100 : 0}%)`,
+                          }}
+                        />
+                        {(
+                          [
+                            { value: 'IMMEDIATE', label: 'Contado' },
+                            { value: 'DEFERRED', label: 'Tarjeta' },
+                          ] as const
+                        ).map((opt) => {
+                          const selected = incomeLiquidityTier === opt.value;
                           return (
                             <button
-                              key={tier}
+                              key={opt.value}
                               type="button"
                               aria-pressed={selected}
-                              onClick={() => setIncomeLiquidityTier(tier)}
-                              className={`pressable flex min-h-[44px] items-center justify-center gap-2 rounded-xl border px-3 text-xs font-bold ${
+                              onClick={() => setIncomeLiquidityTier(opt.value)}
+                              className={`relative z-10 flex min-h-[44px] items-center justify-center gap-2 rounded-lg px-3 text-xs font-bold transition-colors duration-150 ${
                                 selected
-                                  ? isNow
-                                    ? 'border-[var(--now-border)] bg-[var(--now-bg)] text-[var(--now-fg)]'
-                                    : 'border-[var(--later-border)] bg-[var(--later-bg)] text-[var(--later-fg)]'
-                                  : 'hover-surface border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--fg-secondary)]'
+                                  ? 'text-[var(--fg-primary)]'
+                                  : 'text-[var(--fg-secondary)]'
                               }`}
                             >
-                              <LiquidityDot tier={tier} size="sm" />
-                              <span>{LIQUIDITY_LABELS[tier]}</span>
+                              <LiquidityDot tier={opt.value} size="sm" />
+                              <span>{opt.label}</span>
                             </button>
                           );
                         })}
@@ -3127,17 +2848,11 @@ function MovementSheetForm({
                     splitMode={splitMode}
                     selectedIds={selectedBeneficiaryIds}
                     exactInputs={exactInputs}
-                    percentInputs={percentInputs}
-                    shareValues={shareValues}
                     onSplitModeChange={handleSplitModeChange}
                     onToggleParticipant={handleToggleBeneficiary}
                     onSelectAll={handleSelectAllBeneficiaries}
                     onSelectNone={handleSelectNoBeneficiaries}
                     onExactChange={(id, val) => setExactInputs((prev) => ({ ...prev, [id]: val }))}
-                    onPercentChange={(id, val) =>
-                      setPercentInputs((prev) => ({ ...prev, [id]: val }))
-                    }
-                    onShareChange={handleShareChange}
                   />
                 </Collapsible>
               </div>

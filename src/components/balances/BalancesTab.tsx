@@ -42,6 +42,12 @@ export interface BalancesTabProps {
 
 type BreakdownView = 'CATEGORY' | 'PAYMENT' | 'CURRENCY';
 
+const BREAKDOWN_TABS: ReadonlyArray<{ id: BreakdownView; label: string }> = [
+  { id: 'CATEGORY', label: 'Categoría' },
+  { id: 'PAYMENT', label: 'Medios' },
+  { id: 'CURRENCY', label: 'Moneda' },
+];
+
 export function BalancesTab({
   group,
   movements,
@@ -65,7 +71,17 @@ export function BalancesTab({
   // Desglose visual discreto y colapsable
   const [breakdownOpen, setBreakdownOpen] = useState(false);
   const [breakdownView, setBreakdownView] = useState<BreakdownView>('CATEGORY');
+  const [breakdownDirection, setBreakdownDirection] = useState<'left' | 'right' | null>(null);
   const [breakdownCurrencyState, setBreakdownCurrencyState] = useState<CurrencyCode | null>(null);
+
+  const breakdownIndex = BREAKDOWN_TABS.findIndex((t) => t.id === breakdownView);
+
+  const handleSelectBreakdownView = (nextView: BreakdownView) => {
+    if (nextView === breakdownView) return;
+    const nextIndex = BREAKDOWN_TABS.findIndex((t) => t.id === nextView);
+    setBreakdownDirection(nextIndex > breakdownIndex ? 'right' : 'left');
+    setBreakdownView(nextView);
+  };
 
   const participantById = useMemo(() => {
     const map = new Map<string, Group['participants'][number]>();
@@ -1087,7 +1103,12 @@ export function BalancesTab({
           >
             <button
               type="button"
-              onClick={() => setBreakdownOpen((prev) => !prev)}
+              onClick={() => {
+                if (breakdownOpen) {
+                  setBreakdownDirection(null);
+                }
+                setBreakdownOpen((prev) => !prev);
+              }}
               aria-expanded={breakdownOpen}
               className="pressable hover-surface flex min-h-[52px] w-full items-center justify-between gap-2 px-4 py-3 text-left"
             >
@@ -1110,149 +1131,168 @@ export function BalancesTab({
             </button>
 
             <Collapsible open={breakdownOpen}>
-              <div className="space-y-4 border-t border-[var(--border-subtle)] px-4 py-4">
-              <div className="grid grid-cols-3 gap-1 rounded-2xl bg-[var(--bg-subtle)] p-1">
-                {(
-                  [
-                    { id: 'CATEGORY', label: 'Categoría' },
-                    { id: 'PAYMENT', label: 'Medios' },
-                    { id: 'CURRENCY', label: 'Moneda' },
-                  ] as const
-                ).map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setBreakdownView(tab.id)}
-                    aria-pressed={breakdownView === tab.id}
-                    className={`pressable min-h-[44px] rounded-xl px-2 text-xs font-bold ${
-                      breakdownView === tab.id
-                        ? 'bg-[var(--bg-surface)] text-[var(--fg-primary)] shadow-sm'
-                        : 'text-[var(--fg-secondary)]'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </div>
-
-              {visibleBuckets.length > 1 && breakdownView !== 'CURRENCY' && (
+              <div className="border-t border-[var(--border-subtle)] px-4 py-4">
                 <div
-                  role="group"
-                  aria-label="Moneda del desglose"
-                  className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5"
+                  role="tablist"
+                  aria-label="Desglose de gastos"
+                  className="relative mb-4 grid grid-cols-3 rounded-2xl bg-[var(--bg-subtle)] p-1"
                 >
-                  {visibleBuckets.map((bucket) => {
-                    const isSelected = breakdownCurrency === bucket.currency;
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-y-1 left-1 w-[calc((100%-0.5rem)/3)] rounded-xl bg-[var(--bg-surface)] shadow-sm segmented-indicator"
+                    style={{ transform: `translateX(${breakdownIndex * 100}%)` }}
+                  />
+                  {BREAKDOWN_TABS.map((tab) => {
+                    const isSelected = breakdownView === tab.id;
                     return (
                       <button
-                        key={bucket.currency}
+                        key={tab.id}
                         type="button"
-                        onClick={() => setBreakdownCurrencyState(bucket.currency)}
-                        aria-pressed={isSelected}
-                        className={`pressable min-h-[44px] shrink-0 rounded-full border px-3.5 text-xs font-bold transition-colors ${
+                        role="tab"
+                        aria-selected={isSelected}
+                        onClick={() => handleSelectBreakdownView(tab.id)}
+                        className={`pressable relative z-10 min-h-[44px] rounded-xl px-2 text-xs font-bold transition-colors duration-150 ${
                           isSelected
-                            ? 'border-[var(--action-bg)] bg-[var(--action-bg)] text-[var(--action-fg)]'
-                            : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
+                            ? 'text-[var(--fg-primary)]'
+                            : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
                         }`}
                       >
-                        {bucket.currency}
+                        {tab.label}
                       </button>
                     );
                   })}
                 </div>
-              )}
 
-              {breakdownView === 'CATEGORY' && (
-                <div className="space-y-3">
-                  {breakdown.categories.length === 0 ? (
-                    <p className="py-2 text-center text-xs font-medium text-[var(--fg-muted)]">
-                      Sin gastos en {breakdownCurrency}
-                    </p>
-                  ) : (
-                    breakdown.categories.map((cat) => (
-                      <div key={cat.id} className="space-y-1.5">
-                        <div className="flex items-center justify-between gap-2 text-xs">
-                          <span className="flex min-w-0 items-center gap-2 font-semibold text-[var(--fg-primary)]">
-                            <CategoryIcon
-                              name={cat.icon}
-                              className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]"
-                            />
-                            <span className="truncate">{cat.name}</span>
-                          </span>
-                          <span className="shrink-0 font-bold text-[var(--fg-primary)] tabular-nums">
-                            {formatMoney(cat.amountMinor, breakdownCurrency)}{' '}
-                            <span className="font-medium text-[var(--fg-muted)]">
-                              ({cat.percent.toFixed(0)}%)
-                            </span>
-                          </span>
-                        </div>
-                        <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
-                          <div
-                            className="h-full rounded-full bg-[var(--action-bg)]"
-                            style={{ width: `${Math.max(2, cat.percent)}%` }}
-                          />
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-              )}
+                <Collapsible open={visibleBuckets.length > 1 && breakdownView !== 'CURRENCY'}>
+                  <div
+                    role="group"
+                    aria-label="Moneda del desglose"
+                    className="no-scrollbar mb-4 flex items-center gap-1.5 overflow-x-auto pb-0.5"
+                  >
+                    {visibleBuckets.map((bucket) => {
+                      const isSelected = breakdownCurrency === bucket.currency;
+                      return (
+                        <button
+                          key={bucket.currency}
+                          type="button"
+                          onClick={() => setBreakdownCurrencyState(bucket.currency)}
+                          aria-pressed={isSelected}
+                          className={`pressable min-h-[44px] shrink-0 rounded-full border px-3.5 text-xs font-bold transition-colors ${
+                            isSelected
+                              ? 'border-[var(--action-bg)] bg-[var(--action-bg)] text-[var(--action-fg)]'
+                              : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
+                          }`}
+                        >
+                          {bucket.currency}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </Collapsible>
 
-              {breakdownView === 'PAYMENT' && (
-                <div className="space-y-3">
-                  {breakdown.paymentMethods.length === 0 ? (
-                    <p className="py-2 text-center text-xs font-medium text-[var(--fg-muted)]">
-                      Sin gastos en {breakdownCurrency}
-                    </p>
-                  ) : (
-                    breakdown.paymentMethods.map((pm) => (
-                      <div key={pm.id} className="space-y-1.5">
-                        <div className="flex items-center justify-between gap-2 text-xs">
-                          <span className="min-w-0 truncate font-semibold text-[var(--fg-primary)]">
-                            {pm.label}
-                          </span>
-                          <span className="shrink-0 font-bold text-[var(--fg-primary)] tabular-nums">
-                            {formatMoney(pm.amountMinor, breakdownCurrency)}{' '}
-                            <span className="font-medium text-[var(--fg-muted)]">
-                              ({pm.percent.toFixed(0)}%)
-                            </span>
-                          </span>
-                        </div>
-                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
-                          <div
-                            className="h-full rounded-full bg-[var(--action-bg)]"
-                            style={{ width: `${Math.max(2, pm.percent)}%` }}
-                          />
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-              )}
-
-              {breakdownView === 'CURRENCY' && (
-                <div className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
-                  {breakdown.currencies.map((curr) => (
-                    <div
-                      key={curr.code}
-                      className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
-                    >
-                      <div className="flex min-w-0 items-center gap-2">
-                        <span className="font-extrabold text-[var(--fg-primary)]">
-                          {curr.code}
-                        </span>
-                        <span className="font-medium text-[var(--fg-muted)] tabular-nums">
-                          {curr.expenseCount}{' '}
-                          {curr.expenseCount === 1 ? 'gasto' : 'gastos'}
-                        </span>
-                      </div>
-                      <span className="shrink-0 font-bold text-[var(--fg-primary)] tabular-nums">
-                        {formatMoney(curr.originalTotalMinor, curr.code)}
-                      </span>
+                <div
+                  key={breakdownView}
+                  role="tabpanel"
+                  className={
+                    breakdownDirection === 'right'
+                      ? 'animate-view-from-right'
+                      : breakdownDirection === 'left'
+                        ? 'animate-view-from-left'
+                        : undefined
+                  }
+                >
+                  {breakdownView === 'CATEGORY' && (
+                    <div className="space-y-3">
+                      {breakdown.categories.length === 0 ? (
+                        <p className="py-2 text-center text-xs font-medium text-[var(--fg-muted)]">
+                          Sin gastos en {breakdownCurrency}
+                        </p>
+                      ) : (
+                        breakdown.categories.map((cat) => (
+                          <div key={cat.id} className="space-y-1.5">
+                            <div className="flex items-center justify-between gap-2 text-xs">
+                              <span className="flex min-w-0 items-center gap-2 font-semibold text-[var(--fg-primary)]">
+                                <CategoryIcon
+                                  name={cat.icon}
+                                  className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]"
+                                />
+                                <span className="truncate">{cat.name}</span>
+                              </span>
+                              <span className="shrink-0 font-bold text-[var(--fg-primary)] tabular-nums">
+                                {formatMoney(cat.amountMinor, breakdownCurrency)}{' '}
+                                <span className="font-medium text-[var(--fg-muted)]">
+                                  ({cat.percent.toFixed(0)}%)
+                                </span>
+                              </span>
+                            </div>
+                            <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                              <div
+                                className="h-full rounded-full bg-[var(--action-bg)]"
+                                style={{ width: `${Math.max(2, cat.percent)}%` }}
+                              />
+                            </div>
+                          </div>
+                        ))
+                      )}
                     </div>
-                  ))}
+                  )}
+
+                  {breakdownView === 'PAYMENT' && (
+                    <div className="space-y-3">
+                      {breakdown.paymentMethods.length === 0 ? (
+                        <p className="py-2 text-center text-xs font-medium text-[var(--fg-muted)]">
+                          Sin gastos en {breakdownCurrency}
+                        </p>
+                      ) : (
+                        breakdown.paymentMethods.map((pm) => (
+                          <div key={pm.id} className="space-y-1.5">
+                            <div className="flex items-center justify-between gap-2 text-xs">
+                              <span className="min-w-0 truncate font-semibold text-[var(--fg-primary)]">
+                                {pm.label}
+                              </span>
+                              <span className="shrink-0 font-bold text-[var(--fg-primary)] tabular-nums">
+                                {formatMoney(pm.amountMinor, breakdownCurrency)}{' '}
+                                <span className="font-medium text-[var(--fg-muted)]">
+                                  ({pm.percent.toFixed(0)}%)
+                                </span>
+                              </span>
+                            </div>
+                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                              <div
+                                className="h-full rounded-full bg-[var(--action-bg)]"
+                                style={{ width: `${Math.max(2, pm.percent)}%` }}
+                              />
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  )}
+
+                  {breakdownView === 'CURRENCY' && (
+                    <div className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
+                      {breakdown.currencies.map((curr) => (
+                        <div
+                          key={curr.code}
+                          className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span className="font-extrabold text-[var(--fg-primary)]">
+                              {curr.code}
+                            </span>
+                            <span className="font-medium text-[var(--fg-muted)] tabular-nums">
+                              {curr.expenseCount}{' '}
+                              {curr.expenseCount === 1 ? 'gasto' : 'gastos'}
+                            </span>
+                          </div>
+                          <span className="shrink-0 font-bold text-[var(--fg-primary)] tabular-nums">
+                            {formatMoney(curr.originalTotalMinor, curr.code)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
-              )}
               </div>
             </Collapsible>
           </section>
@@ -1303,11 +1343,11 @@ export function BalancesTab({
           return (
             <div className="space-y-4">
               <div className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-4">
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <p className="text-xs font-bold text-[var(--fg-secondary)]">
                     Monto a transferir
                   </p>
-                  <p className="mt-0.5 whitespace-nowrap text-2xl sm:text-3xl font-extrabold tracking-tight text-[var(--fg-primary)] tabular-nums">
+                  <p className="mt-0.5 min-w-0 truncate text-xl sm:text-3xl font-extrabold tracking-tight text-[var(--fg-primary)] tabular-nums">
                     {formatMoney(payingTransfer.amountMinor, payingTransfer.currency)}
                   </p>
                 </div>

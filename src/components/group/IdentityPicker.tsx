@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { ArrowLeft, ChevronRight, UserPlus } from 'lucide-react';
 import type { Group, Participant } from '../../types/domain';
+import { Collapsible } from '../ui/Collapsible';
 import { ParticipantAvatar } from '../ui/ParticipantAvatar';
 
 interface IdentityPickerProps {
@@ -28,6 +29,7 @@ export function IdentityPicker({
   const [error, setError] = useState<string | null>(null);
 
   const [selectedForAlias, setSelectedForAlias] = useState<Participant | null>(null);
+  const [hasNavigated, setHasNavigated] = useState(false);
   const [paymentAlias, setPaymentAlias] = useState('');
   const [paymentAliasUsd, setPaymentAliasUsd] = useState('');
   const [savingAlias, setSavingAlias] = useState(false);
@@ -38,6 +40,7 @@ export function IdentityPicker({
       participant.paymentAlias?.trim() || participant.paymentAliasUsd?.trim()
     );
     if (onSaveAlias && !hasAlias) {
+      setHasNavigated(true);
       setSelectedForAlias(participant);
       setPaymentAlias('');
       setPaymentAliasUsd('');
@@ -101,7 +104,8 @@ export function IdentityPicker({
     const hasAnyAliasInput = Boolean(paymentAlias.trim() || paymentAliasUsd.trim());
 
     return (
-      <div className="min-h-dvh bg-[var(--bg-canvas)] text-[var(--fg-primary)]">
+      <div className="min-h-dvh overflow-x-hidden bg-[var(--bg-canvas)] text-[var(--fg-primary)]">
+        <div key="alias-step" className="animate-view-from-right">
         <div className="rounded-b-[24px] bg-[var(--bg-shell)] px-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-6 text-[var(--fg-shell)]">
           <div className="mx-auto max-w-md">
             <button
@@ -205,12 +209,14 @@ export function IdentityPicker({
             </div>
           </form>
         </main>
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="min-h-dvh bg-[var(--bg-canvas)] text-[var(--fg-primary)]">
+    <div className="min-h-dvh overflow-x-hidden bg-[var(--bg-canvas)] text-[var(--fg-primary)]">
+      <div key="pick-step" className={hasNavigated ? 'animate-view-from-left' : undefined}>
       <div className="rounded-b-[24px] bg-[var(--bg-shell)] px-4 pt-[calc(1.75rem+env(safe-area-inset-top))] pb-6 text-[var(--fg-shell)]">
         <div className="mx-auto max-w-md">
           <h1 className="text-2xl font-extrabold tracking-[-0.025em] text-white">
@@ -243,7 +249,7 @@ export function IdentityPicker({
 
         {onAddParticipant && (
           <div className="mt-5">
-            {!joiningSelf ? (
+            <Collapsible open={!joiningSelf}>
               <button
                 type="button"
                 onClick={() => setJoiningSelf(true)}
@@ -252,7 +258,9 @@ export function IdentityPicker({
                 <UserPlus className="h-4.5 w-4.5 text-[var(--fg-secondary)]" />
                 No estoy en la lista · Sumarme
               </button>
-            ) : (
+            </Collapsible>
+
+            <Collapsible open={joiningSelf}>
               <form
                 onSubmit={handleSelfJoin}
                 className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4"
@@ -290,10 +298,11 @@ export function IdentityPicker({
                   </p>
                 )}
               </form>
-            )}
+            </Collapsible>
           </div>
         )}
       </main>
+      </div>
     </div>
   );
 }

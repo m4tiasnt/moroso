@@ -1019,6 +1019,7 @@ export function GroupPage({ demoMode = false }: GroupPageProps) {
                   <li key={item.id}>
                     <button
                       type="button"
+                      aria-current={isCurrent ? 'page' : undefined}
                       onClick={() => {
                         setGroupSwitcherOpen(false);
                         if (!isCurrent) {

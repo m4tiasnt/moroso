@@ -338,6 +338,7 @@ export function HomePage() {
               </h2>
               <button
                 type="button"
+                aria-pressed={editingRecents}
                 onClick={() => setEditingRecents((prev) => !prev)}
                 className="pressable min-h-[44px] rounded-lg px-2 text-xs font-semibold text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
               >
@@ -622,7 +623,7 @@ export function HomePage() {
             </button>
 
             <Collapsible open={currencyPickerOpen}>
-              <div className="space-y-2 pt-2.5">
+              <div className="pt-2.5">
                 <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
                   {FREQUENT_CURRENCIES.map((cur) => {
                     const selected = !customCurrencyMode && baseCurrency === cur.code;
@@ -630,6 +631,7 @@ export function HomePage() {
                       <button
                         key={cur.code}
                         type="button"
+                        aria-pressed={selected}
                         onClick={() => {
                           setCustomCurrencyMode(false);
                           setBaseCurrency(cur.code);
@@ -648,6 +650,7 @@ export function HomePage() {
                   })}
                   <button
                     type="button"
+                    aria-pressed={customCurrencyMode}
                     onClick={() => {
                       setCustomCurrencyMode(true);
                       if (createError) setCreateError(null);
@@ -661,20 +664,22 @@ export function HomePage() {
                     Otra
                   </button>
                 </div>
-                {customCurrencyMode && (
-                  <input
-                    type="text"
-                    value={customCurrency}
-                    onChange={(e) => {
-                      setCustomCurrency(e.target.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3));
-                      if (createError) setCreateError(null);
-                    }}
-                    placeholder="Código de 3 letras (ej. GBP, PEN)"
-                    maxLength={3}
-                    autoCapitalize="characters"
-                    className="min-h-[46px] w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 text-base uppercase text-[var(--fg-primary)] placeholder:normal-case placeholder:text-[var(--fg-muted)]"
-                  />
-                )}
+                <Collapsible open={customCurrencyMode}>
+                  <div className="pt-2">
+                    <input
+                      type="text"
+                      value={customCurrency}
+                      onChange={(e) => {
+                        setCustomCurrency(e.target.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3));
+                        if (createError) setCreateError(null);
+                      }}
+                      placeholder="Código de 3 letras (ej. GBP, PEN)"
+                      maxLength={3}
+                      autoCapitalize="characters"
+                      className="min-h-[46px] w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 text-base uppercase text-[var(--fg-primary)] placeholder:normal-case placeholder:text-[var(--fg-muted)]"
+                    />
+                  </div>
+                </Collapsible>
               </div>
             </Collapsible>
           </div>

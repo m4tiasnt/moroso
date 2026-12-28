@@ -30,6 +30,7 @@ import type {
 } from '../../types/domain';
 import { BottomSheet } from '../ui/BottomSheet';
 import { CategoryIcon } from '../ui/CategoryIcon';
+import { Collapsible } from '../ui/Collapsible';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { LiquidityBadge } from '../ui/LiquidityDot';
 import { ParticipantAvatar } from '../ui/ParticipantAvatar';
@@ -548,49 +549,52 @@ export function MovementDetailSheet({
 
             {/* Receipt */}
             {movement.hasReceipt && (
-              <section className="space-y-2.5">
+              <section>
                 <button
                   type="button"
                   onClick={handleLoadReceipt}
+                  aria-expanded={receiptOpen}
                   className="pressable hover-surface flex min-h-[44px] w-full items-center justify-center gap-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 text-sm font-bold text-[var(--fg-primary)]"
                 >
                   <Receipt className="h-4 w-4" aria-hidden="true" />
                   {receiptOpen && receipt ? 'Ocultar ticket' : 'Ver ticket'}
                 </button>
 
-                {receiptOpen && (
-                  <div className="overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
-                    {receiptLoading ? (
-                      <div className="flex items-center justify-center gap-2 py-8 text-sm text-[var(--fg-secondary)]">
-                        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                        Cargando ticket…
-                      </div>
-                    ) : receiptError ? (
-                      <div className="flex flex-col items-center gap-1.5 px-4 py-6 text-center text-sm text-[var(--fg-secondary)]">
-                        <ImageOff className="h-5 w-5" aria-hidden="true" />
-                        <p>{receiptError}</p>
-                      </div>
-                    ) : receipt ? (
-                      <div className="relative">
-                        <img
-                          src={getReceiptSrc(receipt)}
-                          alt={`Ticket de ${movement.title}`}
-                          className="max-h-72 w-full cursor-zoom-in bg-[var(--bg-subtle)] object-contain"
-                          onClick={() => setReceiptZoomed(true)}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setReceiptZoomed(true)}
-                          className="pressable absolute right-2 bottom-2 inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--bg-shell)]/85 px-3 text-xs font-bold text-[var(--fg-shell)] backdrop-blur-sm"
-                          aria-label="Ver ticket grande"
-                        >
-                          <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          Ampliar
-                        </button>
-                      </div>
-                    ) : null}
+                <Collapsible open={receiptOpen}>
+                  <div className="pt-2.5">
+                    <div className="overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
+                      {receiptLoading ? (
+                        <div className="flex items-center justify-center gap-2 py-8 text-sm text-[var(--fg-secondary)]">
+                          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                          Cargando ticket…
+                        </div>
+                      ) : receiptError ? (
+                        <div className="flex flex-col items-center gap-1.5 px-4 py-6 text-center text-sm text-[var(--fg-secondary)]">
+                          <ImageOff className="h-5 w-5" aria-hidden="true" />
+                          <p>{receiptError}</p>
+                        </div>
+                      ) : receipt ? (
+                        <div className="relative">
+                          <img
+                            src={getReceiptSrc(receipt)}
+                            alt={`Ticket de ${movement.title}`}
+                            className="max-h-72 w-full cursor-zoom-in bg-[var(--bg-subtle)] object-contain"
+                            onClick={() => setReceiptZoomed(true)}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setReceiptZoomed(true)}
+                            className="pressable absolute right-2 bottom-2 inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--bg-shell)]/85 px-3 text-xs font-bold text-[var(--fg-shell)] backdrop-blur-sm"
+                            aria-label="Ver ticket grande"
+                          >
+                            <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            Ampliar
+                          </button>
+                        </div>
+                      ) : null}
+                    </div>
                   </div>
-                )}
+                </Collapsible>
               </section>
             )}
           </div>
@@ -609,7 +613,7 @@ export function MovementDetailSheet({
             aria-modal="true"
             aria-label="Vista ampliada del ticket"
           >
-            <div className="flex items-center justify-between px-4 py-3">
+            <div className="flex items-center justify-between px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3">
               <span className="truncate text-sm font-bold text-white">
                 {movement.title}
               </span>

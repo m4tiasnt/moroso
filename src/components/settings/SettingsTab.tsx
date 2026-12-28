@@ -800,8 +800,17 @@ export function SettingsTab({
   }> = [
     { id: 'light', label: 'Claro', icon: Sun },
     { id: 'dark', label: 'Oscuro', icon: Moon },
-    { id: 'system', label: 'Automático', icon: Monitor },
+    { id: 'system', label: 'Auto', icon: Monitor },
   ];
+
+  const themeIndex = Math.max(
+    0,
+    themeOptions.findIndex((opt) => opt.id === theme)
+  );
+  const dollarTypeIndex = Math.max(
+    0,
+    ARG_DOLLAR_OPTIONS.findIndex((opt) => opt.id === argDollarType)
+  );
 
   const baseCurrencyOptions = useMemo(() => {
     const set = new Set<CurrencyCode>(FREQUENT_CURRENCIES.map((c) => c.code));
@@ -850,8 +859,15 @@ export function SettingsTab({
             <div
               role="group"
               aria-label="Tipo de dólar argentino"
-              className="inline-flex items-center gap-0.5 rounded-full bg-[var(--bg-subtle)] p-0.5"
+              className="relative inline-grid grid-cols-3 rounded-full bg-[var(--bg-subtle)] p-1"
             >
+              <span
+                aria-hidden="true"
+                className="segmented-indicator pointer-events-none absolute inset-y-1 left-1 w-[calc((100%-0.5rem)/3)] rounded-full bg-[var(--bg-surface)] shadow-[0_1px_2px_rgba(20,20,22,0.08)] ring-1 ring-black/[0.04] dark:ring-white/[0.08]"
+                style={{
+                  transform: `translateX(${dollarTypeIndex * 100}%)`,
+                }}
+              />
               {ARG_DOLLAR_OPTIONS.map((opt) => {
                 const active = argDollarType === opt.id;
                 return (
@@ -860,10 +876,10 @@ export function SettingsTab({
                     type="button"
                     aria-pressed={active}
                     onClick={() => setArgDollarType(opt.id)}
-                    className={`pressable min-h-[44px] rounded-full px-3 text-[11px] font-semibold transition-colors ${
+                    className={`pressable relative z-10 min-h-[44px] rounded-full px-3 text-[11px] font-semibold transition-colors duration-150 ${
                       active
-                        ? 'bg-[var(--bg-surface)] text-[var(--fg-primary)] shadow-sm'
-                        : 'text-[var(--fg-secondary)]'
+                        ? 'text-[var(--fg-primary)]'
+                        : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
                     }`}
                   >
                     {opt.label}
@@ -1104,7 +1120,7 @@ export function SettingsTab({
             <div className={CARD_CLASS}>
               {/* ¿Quién sos? */}
               <div className="p-4">
-                {myParticipant && !identityPickerOpen ? (
+                {myParticipant ? (
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex min-w-0 items-center gap-2.5">
                       <ParticipantAvatar
@@ -1124,35 +1140,35 @@ export function SettingsTab({
                     <button
                       type="button"
                       aria-expanded={identityPickerOpen}
-                      onClick={() => setIdentityPickerOpen(true)}
-                      className={SECONDARY_BTN_CLASS}
+                      onClick={() => setIdentityPickerOpen((prev) => !prev)}
+                      className={
+                        identityPickerOpen
+                          ? 'pressable hover-surface min-h-[44px] shrink-0 rounded-xl px-3 text-xs font-semibold text-[var(--fg-secondary)]'
+                          : SECONDARY_BTN_CLASS
+                      }
                     >
-                      Cambiar
+                      {identityPickerOpen ? 'Listo' : 'Cambiar'}
                     </button>
                   </div>
                 ) : (
-                  <div>
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="text-sm font-semibold text-[var(--fg-primary)]">
-                          ¿Quién sos?
-                        </p>
-                        <p className="mt-0.5 text-xs text-[var(--fg-muted)]">
-                          Mostramos tu saldo y tus pagos primero.
-                        </p>
-                      </div>
-                      {myParticipant && (
-                        <button
-                          type="button"
-                          aria-expanded={identityPickerOpen}
-                          onClick={() => setIdentityPickerOpen(false)}
-                          className="pressable hover-surface min-h-[44px] shrink-0 rounded-xl px-3 text-xs font-semibold text-[var(--fg-secondary)]"
-                        >
-                          Listo
-                        </button>
-                      )}
-                    </div>
-                    <div className="mt-3 flex flex-wrap gap-2">
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-[var(--fg-primary)]">
+                      ¿Quién sos?
+                    </p>
+                    <p className="mt-0.5 text-xs text-[var(--fg-muted)]">
+                      Mostramos tu saldo y tus pagos primero.
+                    </p>
+                  </div>
+                )}
+
+                <Collapsible open={identityPickerOpen || !myParticipant}>
+                  <div className="pt-3">
+                    {myParticipant && (
+                      <p className="mb-2.5 text-xs text-[var(--fg-muted)]">
+                        Mostramos tu saldo y tus pagos primero.
+                      </p>
+                    )}
+                    <div className="flex flex-wrap gap-2">
                       {activeParticipants.map((p) => {
                         const selected = p.id === myParticipantId;
                         return (
@@ -1186,7 +1202,7 @@ export function SettingsTab({
                       })}
                     </div>
                   </div>
-                )}
+                </Collapsible>
               </div>
 
               {/* Apariencia */}
@@ -1194,7 +1210,18 @@ export function SettingsTab({
                 <p className="text-sm font-semibold text-[var(--fg-primary)]">
                   Apariencia
                 </p>
-                <div className="mt-2.5 grid grid-cols-3 gap-1 rounded-full bg-[var(--bg-subtle)] p-1">
+                <div
+                  role="group"
+                  aria-label="Apariencia"
+                  className="relative mt-2.5 grid grid-cols-3 rounded-full bg-[var(--bg-subtle)] p-1"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="segmented-indicator pointer-events-none absolute inset-y-1 left-1 w-[calc((100%-0.5rem)/3)] rounded-full bg-[var(--bg-surface)] shadow-[0_1px_2px_rgba(20,20,22,0.08)] ring-1 ring-black/[0.04] dark:ring-white/[0.08]"
+                    style={{
+                      transform: `translateX(${themeIndex * 100}%)`,
+                    }}
+                  />
                   {themeOptions.map((opt) => {
                     const Icon = opt.icon;
                     const active = theme === opt.id;
@@ -1204,10 +1231,10 @@ export function SettingsTab({
                         type="button"
                         onClick={() => setTheme(opt.id)}
                         aria-pressed={active}
-                        className={`pressable flex min-h-[44px] items-center justify-center gap-1.5 rounded-full text-xs font-semibold transition-colors ${
+                        className={`pressable relative z-10 flex min-h-[44px] items-center justify-center gap-1 rounded-full px-1 text-xs font-semibold transition-colors duration-150 ${
                           active
-                            ? 'bg-[var(--bg-surface)] text-[var(--fg-primary)] shadow-sm'
-                            : 'text-[var(--fg-secondary)]'
+                            ? 'text-[var(--fg-primary)]'
+                            : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
                         }`}
                       >
                         <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -1773,16 +1800,34 @@ export function SettingsTab({
                             aria-label="Nombre del medio personalizado"
                             className={`${INPUT_CLASS} w-full`}
                           />
-                          <div className="flex flex-wrap gap-2">
-                            <div className="grid flex-1 grid-cols-2 gap-1 rounded-xl bg-[var(--bg-subtle)] p-1">
+                          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                            <div
+                              role="group"
+                              aria-label="Tipo de medio de pago"
+                              className="relative grid flex-1 grid-cols-2 rounded-xl bg-[var(--bg-subtle)] p-1"
+                            >
+                              <span
+                                aria-hidden="true"
+                                className={`segmented-indicator pointer-events-none absolute inset-y-1 left-1 w-[calc(50%-0.25rem)] rounded-lg border shadow-[0_1px_2px_rgba(20,20,22,0.06)] ${
+                                  customPmTier === 'IMMEDIATE'
+                                    ? 'border-[var(--now-border)] bg-[var(--now-bg)]'
+                                    : 'border-[var(--later-border)] bg-[var(--later-bg)]'
+                                }`}
+                                style={{
+                                  transform:
+                                    customPmTier === 'DEFERRED'
+                                      ? 'translateX(100%)'
+                                      : 'translateX(0%)',
+                                }}
+                              />
                               <button
                                 type="button"
                                 onClick={() => setCustomPmTier('IMMEDIATE')}
                                 aria-pressed={customPmTier === 'IMMEDIATE'}
-                                className={`pressable flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold ${
+                                className={`pressable relative z-10 flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold transition-colors duration-150 ${
                                   customPmTier === 'IMMEDIATE'
-                                    ? 'border border-[var(--now-border)] bg-[var(--now-bg)] text-[var(--now-fg)]'
-                                    : 'text-[var(--fg-secondary)]'
+                                    ? 'text-[var(--now-fg)]'
+                                    : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
                                 }`}
                               >
                                 <LiquidityDot tier="IMMEDIATE" size="sm" />
@@ -1792,10 +1837,10 @@ export function SettingsTab({
                                 type="button"
                                 onClick={() => setCustomPmTier('DEFERRED')}
                                 aria-pressed={customPmTier === 'DEFERRED'}
-                                className={`pressable flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold ${
+                                className={`pressable relative z-10 flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold transition-colors duration-150 ${
                                   customPmTier === 'DEFERRED'
-                                    ? 'border border-[var(--later-border)] bg-[var(--later-bg)] text-[var(--later-fg)]'
-                                    : 'text-[var(--fg-secondary)]'
+                                    ? 'text-[var(--later-fg)]'
+                                    : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
                                 }`}
                               >
                                 <LiquidityDot tier="DEFERRED" size="sm" />
@@ -1805,7 +1850,7 @@ export function SettingsTab({
                             <button
                               type="submit"
                               disabled={savingCustomPm}
-                              className={PRIMARY_BTN_CLASS}
+                              className={`${PRIMARY_BTN_CLASS} w-full sm:w-auto`}
                             >
                               Agregar
                             </button>
@@ -1884,10 +1929,10 @@ export function SettingsTab({
                   <div className="space-y-2">
                     <h4 className={SECTION_HEADING_CLASS}>Historial y exportación</h4>
                     <div className={CARD_CLASS}>
-                      <div className="flex items-center justify-between gap-3 p-4">
-                        <div className="flex min-w-0 items-center gap-2.5">
+                      <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="flex min-w-0 items-start gap-2.5 sm:items-center">
                           <Download
-                            className="h-4 w-4 shrink-0 text-[var(--fg-secondary)]"
+                            className="mt-0.5 h-4 w-4 shrink-0 text-[var(--fg-secondary)] sm:mt-0"
                             aria-hidden="true"
                           />
                           <div className="min-w-0">
@@ -1902,64 +1947,69 @@ export function SettingsTab({
                         <button
                           type="button"
                           onClick={handleExportCsv}
-                          className={`${SECONDARY_BTN_CLASS} flex items-center gap-1.5`}
+                          className={`${SECONDARY_BTN_CLASS} flex w-full items-center justify-center gap-1.5 sm:w-auto`}
                         >
                           <Download className="h-3.5 w-3.5" aria-hidden="true" />
                           <span>Exportar CSV</span>
                         </button>
                       </div>
 
-                      <div className="flex items-center justify-between gap-3 p-4">
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <History
-                            className="h-4 w-4 shrink-0 text-[var(--fg-secondary)]"
-                            aria-hidden="true"
-                          />
-                          <div className="min-w-0">
-                            <p className="text-sm font-semibold text-[var(--fg-primary)]">
-                              Historial de cambios
-                            </p>
-                            <p className="text-xs text-[var(--fg-muted)]">
-                              Registro de ediciones y actividad del grupo.
-                            </p>
+                      <div>
+                        <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+                          <div className="flex min-w-0 items-start gap-2.5 sm:items-center">
+                            <History
+                              className="mt-0.5 h-4 w-4 shrink-0 text-[var(--fg-secondary)] sm:mt-0"
+                              aria-hidden="true"
+                            />
+                            <div className="min-w-0">
+                              <p className="text-sm font-semibold text-[var(--fg-primary)]">
+                                Historial de cambios
+                              </p>
+                              <p className="text-xs text-[var(--fg-muted)]">
+                                Registro de ediciones y actividad del grupo.
+                              </p>
+                            </div>
                           </div>
+                          <button
+                            type="button"
+                            disabled={loadingLogs}
+                            onClick={handleLoadAuditLogs}
+                            className={`${SECONDARY_BTN_CLASS} flex w-full items-center justify-center gap-1.5 sm:w-auto`}
+                          >
+                            <RefreshCw
+                              className={`h-3.5 w-3.5 ${loadingLogs ? 'animate-spin' : ''}`}
+                              aria-hidden="true"
+                            />
+                            <span>{auditLogs === null ? 'Ver historial' : 'Actualizar'}</span>
+                          </button>
                         </div>
-                        <button
-                          type="button"
-                          disabled={loadingLogs}
-                          onClick={handleLoadAuditLogs}
-                          className={`${SECONDARY_BTN_CLASS} flex items-center gap-1.5`}
-                        >
-                          <RefreshCw
-                            className={`h-3.5 w-3.5 ${loadingLogs ? 'animate-spin' : ''}`}
-                            aria-hidden="true"
-                          />
-                          <span>{auditLogs === null ? 'Ver historial' : 'Actualizar'}</span>
-                        </button>
-                      </div>
 
-                      {auditLogs !== null &&
-                        (auditLogs.length === 0 ? (
-                          <div className="px-4 py-4">
-                            <p className="text-xs text-[var(--fg-muted)]">
-                              Todavía no hay actividad registrada.
-                            </p>
+                        <Collapsible open={auditLogs !== null}>
+                          <div className="border-t border-[var(--border-subtle)]">
+                            {auditLogs && auditLogs.length === 0 ? (
+                              <div className="px-4 py-4">
+                                <p className="text-xs text-[var(--fg-muted)]">
+                                  Todavía no hay actividad registrada.
+                                </p>
+                              </div>
+                            ) : (
+                              <ul className="divide-y divide-[var(--border-subtle)]">
+                                {(auditLogs ?? []).map((log) => (
+                                  <li key={log.id} className="px-4 py-3">
+                                    <p className="text-xs font-semibold text-[var(--fg-primary)]">
+                                      {log.summary || translateAuditAction(log.action)}
+                                    </p>
+                                    <p className="mt-0.5 text-[11px] text-[var(--fg-muted)] tabular-nums">
+                                      {participantNameById.get(log.actorId) ?? 'Grupo'} ·{' '}
+                                      {formatDateTime(log.createdAt)}
+                                    </p>
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
                           </div>
-                        ) : (
-                          <ul className="divide-y divide-[var(--border-subtle)]">
-                            {auditLogs.map((log) => (
-                              <li key={log.id} className="px-4 py-3">
-                                <p className="text-xs font-semibold text-[var(--fg-primary)]">
-                                  {log.summary || translateAuditAction(log.action)}
-                                </p>
-                                <p className="mt-0.5 text-[11px] text-[var(--fg-muted)] tabular-nums">
-                                  {participantNameById.get(log.actorId) ?? 'Grupo'} ·{' '}
-                                  {formatDateTime(log.createdAt)}
-                                </p>
-                              </li>
-                            ))}
-                          </ul>
-                        ))}
+                        </Collapsible>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -1991,7 +2041,7 @@ export function SettingsTab({
                   <button
                     type="button"
                     onClick={handleSecretFooterTap}
-                    className="select-none px-3 py-2 text-[11px] font-medium text-[var(--fg-muted)]/65"
+                    className="min-h-[44px] select-none px-3 py-2 text-[11px] font-medium text-[var(--fg-muted)]/65"
                   >
                     Moroso · {group.id}
                   </button>
