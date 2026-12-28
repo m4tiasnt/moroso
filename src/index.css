@@ -1,0 +1,399 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@font-face {
+  font-family: "Manrope";
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("/fonts/manrope-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Manrope";
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("/fonts/manrope-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+:root {
+  --font-sans: "Manrope", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+
+  /* Light mode — Papel hueso editorial y tinta carbón (estilo Things / Mercury) */
+  --bg-canvas: #F7F6F2;
+  --bg-surface: #FFFFFF;
+  --bg-subtle: #ECEAE3;
+  --bg-elevated: #FAF9F5;
+  --bg-shell: #141416;
+  --bg-shell-card: #1F1F23;
+
+  --fg-primary: #141416;
+  --fg-secondary: #57554F;
+  --fg-muted: #78756E;
+  --fg-shell: #F7F6F2;
+  --fg-shell-muted: #A19F99;
+
+  --border-subtle: #E5E3DC;
+  --border-strong: #CCC9C0;
+  --border-shell: rgba(255, 255, 255, 0.11);
+
+  /* Brand editorial accent (azul cobalto puntual para foco, indicadores y barras) */
+  --brand-accent: #141416;
+  --brand-accent-hover: #27272B;
+  --brand-accent-fg: #FFFFFF;
+  --cobalt-accent: #1D4ED8;
+
+  /* Semantic Debt / Ahora (carmesí editorial limpio — solo números y punto) */
+  --now-accent: #C83226;
+  --now-accent-hover: #AD281D;
+  --now-bg: #FDF2F1;
+  --now-fg: #B8291E;
+  --now-border: #F2C9C5;
+  --now-shell-bg: #291B1A;
+  --now-shell-border: rgba(200, 50, 38, 0.45);
+  --now-shell-fg: #FCA5A5;
+
+  /* Semantic Credit / Tarjeta (verde bosque editorial — solo números y punto) */
+  --later-accent: #157A52;
+  --later-bg: #EFF8F4;
+  --later-fg: #116644;
+  --later-border: #C2E5D6;
+  --later-shell-bg: #14261F;
+  --later-shell-border: rgba(21, 122, 82, 0.45);
+  --later-shell-fg: #86EFAC;
+
+  /* Primary interactive surface (sólido tinta carbón) */
+  --action-bg: #141416;
+  --action-bg-hover: #27272B;
+  --action-fg: #FFFFFF;
+
+  /* Row action buttons: Pagar = sólido oscuro; Recibido = blanco limpio con borde gris */
+  --pay-btn-bg: #141416;
+  --pay-btn-bg-hover: #27272B;
+  --pay-btn-border: #141416;
+  --pay-btn-fg: #FFFFFF;
+  --receive-btn-bg: #FFFFFF;
+  --receive-btn-bg-hover: #F3F2ED;
+  --receive-btn-border: #CFCBC2;
+  --receive-btn-fg: #141416;
+
+  /* Motion curves */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.dark {
+  /* Dark mode — carbón neutro de alto contraste */
+  --bg-canvas: #111113;
+  --bg-surface: #19191C;
+  --bg-subtle: #242429;
+  --bg-elevated: #1E1E22;
+  --bg-shell: #161619;
+  --bg-shell-card: #212126;
+
+  --fg-primary: #F5F4F0;
+  --fg-secondary: #A5A39D;
+  --fg-muted: #7C7A74;
+  --fg-shell: #F5F4F0;
+  --fg-shell-muted: #9D9B95;
+
+  --border-subtle: #2A2A30;
+  --border-strong: #3E3E46;
+  --border-shell: rgba(255, 255, 255, 0.09);
+
+  /* Brand primary action en oscuro (papel hueso sólido con tinta oscura) */
+  --brand-accent: #F5F4F0;
+  --brand-accent-hover: #E5E3DC;
+  --brand-accent-fg: #111113;
+  --cobalt-accent: #60A5FA;
+
+  /* Semantic Debt / Ahora en oscuro */
+  --now-accent: #EF5347;
+  --now-accent-hover: #F46A5F;
+  --now-bg: rgba(239, 83, 71, 0.14);
+  --now-fg: #FCA5A5;
+  --now-border: rgba(239, 83, 71, 0.28);
+  --now-shell-bg: rgba(239, 83, 71, 0.14);
+  --now-shell-border: rgba(239, 83, 71, 0.34);
+  --now-shell-fg: #FCA5A5;
+
+  /* Semantic Credit / Tarjeta en oscuro */
+  --later-accent: #34C78B;
+  --later-bg: rgba(52, 199, 139, 0.14);
+  --later-fg: #86EFAC;
+  --later-border: rgba(52, 199, 139, 0.28);
+  --later-shell-bg: rgba(52, 199, 139, 0.14);
+  --later-shell-border: rgba(52, 199, 139, 0.34);
+  --later-shell-fg: #86EFAC;
+
+  /* Primary interactive surface */
+  --action-bg: #F5F4F0;
+  --action-bg-hover: #E5E3DC;
+  --action-fg: #111113;
+
+  /* Row action buttons en oscuro */
+  --pay-btn-bg: #F5F4F0;
+  --pay-btn-bg-hover: #E5E3DC;
+  --pay-btn-border: #F5F4F0;
+  --pay-btn-fg: #111113;
+  --receive-btn-bg: #242429;
+  --receive-btn-bg-hover: #2E2E35;
+  --receive-btn-border: #3A3A42;
+  --receive-btn-fg: #F5F4F0;
+}
+
+@layer base {
+  html,
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--bg-canvas);
+    color: var(--fg-primary);
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+    caret-color: var(--fg-primary);
+  }
+
+  /* Evita el auto-zoom de iOS Safari en campos < 16px sin agrandar el resto del texto */
+  @media (pointer: coarse) {
+    input,
+    select,
+    textarea {
+      font-size: 16px;
+    }
+  }
+
+  ::selection {
+    background-color: rgba(29, 78, 216, 0.14);
+  }
+
+  .dark ::selection {
+    background-color: rgba(96, 165, 250, 0.24);
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid var(--cobalt-accent);
+    outline-offset: 2px;
+  }
+}
+
+/* Tactile press feedback */
+.pressable {
+  touch-action: manipulation;
+  transition-property: transform, background-color, border-color, color, opacity, box-shadow;
+  transition-duration: 150ms;
+  transition-timing-function: var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pressable:active:not(:disabled) {
+    transform: scale(0.975);
+  }
+}
+
+/* Prevent sticky hover on touch devices */
+@media (hover: hover) and (pointer: fine) {
+  .hover-surface:hover {
+    background-color: var(--bg-subtle);
+  }
+  .hover-shell:hover {
+    background-color: rgba(255, 255, 255, 0.1);
+  }
+  .hover-pay-btn:hover {
+    background-color: var(--pay-btn-bg-hover);
+  }
+  .hover-receive-btn:hover {
+    background-color: var(--receive-btn-bg-hover);
+  }
+}
+
+/* Bottom sheet & dialog animations */
+@keyframes sheet-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes sheet-backdrop-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes sheet-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(100%);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes sheet-modal-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes sheet-modal-out {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+
+@keyframes dialog-panel-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes view-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-backdrop-in {
+  animation: sheet-backdrop-in 180ms var(--ease-out) both;
+}
+
+.animate-sheet-in {
+  animation: sheet-panel-in 230ms var(--ease-drawer) both;
+}
+
+@media (min-width: 768px) {
+  .animate-sheet-in {
+    animation: sheet-modal-in 180ms var(--ease-out) both;
+  }
+
+  .animate-sheet-out {
+    animation: sheet-modal-out 200ms var(--ease-out) forwards;
+  }
+}
+
+.animate-dialog-in {
+  animation: dialog-panel-in 180ms var(--ease-out) both;
+}
+
+.animate-view-in {
+  animation: view-in 180ms var(--ease-out) both;
+}
+
+.animate-toast-in {
+  animation: toast-in 200ms var(--ease-out) both;
+}
+
+/* Smooth iOS-like accordion using grid-template-rows */
+.collapsible-grid {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    grid-template-rows 220ms var(--ease-out),
+    opacity 180ms var(--ease-out),
+    visibility 0s linear 220ms;
+}
+
+.collapsible-grid[data-open='true'] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition:
+    grid-template-rows 220ms var(--ease-out),
+    opacity 180ms var(--ease-out),
+    visibility 0s linear 0s;
+}
+
+.collapsible-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Hide scrollbars cleanly for horizontal chip rows */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pressable {
+    transition-duration: 1ms;
+  }
+  .pressable:active:not(:disabled) {
+    transform: none;
+  }
+  .animate-sheet-in,
+  .animate-dialog-in,
+  .animate-view-in,
+  .animate-toast-in {
+    animation-name: sheet-backdrop-in;
+    animation-duration: 140ms;
+  }
+  .animate-sheet-out {
+    animation-name: sheet-backdrop-out;
+    animation-duration: 140ms;
+  }
+  .collapsible-grid {
+    transition:
+      grid-template-rows 1ms linear,
+      opacity 140ms ease-out,
+      visibility 0s linear 140ms;
+  }
+  .collapsible-grid[data-open='true'] {
+    transition:
+      grid-template-rows 1ms linear,
+      opacity 140ms ease-out,
+      visibility 0s linear 0s;
+  }
+}

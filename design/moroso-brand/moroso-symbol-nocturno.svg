@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title-symbol-nocturno">
+  <title id="title-symbol-nocturno">Moroso — El Recibo Partido (Nocturno: Papel + Carmesí)</title>
+  <!-- Upper-left receipt half: Papel hueso (#F7F6F2) -->
+  <path fill="#F7F6F2" fill-rule="evenodd" d="M 47 22 L 71 46 L 95 22 L 119 46 L 143 22 L 167 46 L 191 22 V 47 L 47 191 Z M 71 76 H 123 A 9 9 0 0 1 123 94 H 71 A 9 9 0 0 1 71 76 Z"/>
+  <!-- Lower-right receipt half: Carmesí Nocturno (#EF4E45) -->
+  <path fill="#EF4E45" fill-rule="evenodd" d="M 209 65 V 234 L 185 210 L 161 234 L 137 210 L 113 234 L 89 210 L 65 234 V 209 Z M 143 162 H 185 A 9 9 0 0 1 185 180 H 143 A 9 9 0 0 1 143 162 Z"/>
+</svg>

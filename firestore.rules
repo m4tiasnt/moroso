@@ -1,0 +1,198 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidGroupId(groupId) {
+      return groupId is string && groupId.size() == 12;
+    }
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() > 0 && val.size() <= maxLen;
+    }
+
+    function isValidCurrency(val) {
+      return val is string && val.size() == 3;
+    }
+
+    function isValidGroupData(data) {
+      return data.keys().hasAll([
+          'id',
+          'name',
+          'baseCurrency',
+          'exchangeRates',
+          'participants',
+          'paymentMethods',
+          'categories',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidGroupId(data.id)
+        && isNonEmptyString(data.name, 100)
+        && isValidCurrency(data.baseCurrency)
+        && data.exchangeRates is map
+        && data.participants is list
+        && data.participants.size() >= 1
+        && data.participants.size() <= 50
+        && data.paymentMethods is list
+        && data.categories is list
+        && data.createdAt is string
+        && data.updatedAt is string;
+    }
+
+    function isValidMovementSpecificFields(data) {
+      return (
+        data.type == 'EXPENSE'
+        && data.keys().hasAll(['categoryId', 'payers', 'splitMode', 'beneficiaries'])
+        && isNonEmptyString(data.categoryId, 64)
+        && data.payers is list && data.payers.size() >= 1
+        && data.splitMode in ['EQUAL', 'EXACT', 'PERCENT', 'SHARES']
+        && data.beneficiaries is list && data.beneficiaries.size() >= 1
+      ) || (
+        data.type == 'TRANSFER'
+        && data.keys().hasAll(['fromParticipantId', 'toParticipantId', 'allocation'])
+        && isNonEmptyString(data.fromParticipantId, 64)
+        && isNonEmptyString(data.toParticipantId, 64)
+        && data.fromParticipantId != data.toParticipantId
+        && data.allocation in ['IMMEDIATE', 'DEFERRED', 'AUTO']
+      ) || (
+        data.type == 'INCOME'
+        && data.keys().hasAll(['receivedByParticipantId', 'liquidityTier', 'splitMode', 'beneficiaries'])
+        && isNonEmptyString(data.receivedByParticipantId, 64)
+        && data.liquidityTier in ['IMMEDIATE', 'DEFERRED']
+        && data.splitMode in ['EQUAL', 'EXACT', 'PERCENT', 'SHARES']
+        && data.beneficiaries is list && data.beneficiaries.size() >= 1
+      );
+    }
+
+    function isValidMovementData(data) {
+      return data.keys().hasAll([
+          'id',
+          'type',
+          'title',
+          'date',
+          'originalAmountMinor',
+          'originalCurrency',
+          'exchangeRate',
+          'baseAmountMinor',
+          'createdAt',
+          'createdBy',
+          'updatedAt'
+        ])
+        && isNonEmptyString(data.id, 64)
+        && data.type in ['EXPENSE', 'TRANSFER', 'INCOME']
+        && isNonEmptyString(data.title, 160)
+        && isNonEmptyString(data.date, 32)
+        && data.originalAmountMinor is int
+        && data.originalAmountMinor > 0
+        && isValidCurrency(data.originalCurrency)
+        && data.exchangeRate is number
+        && data.exchangeRate > 0
+        && data.baseAmountMinor is int
+        && data.baseAmountMinor > 0
+        && data.createdAt is string
+        && isNonEmptyString(data.createdBy, 64)
+        && data.updatedAt is string
+        && isValidMovementSpecificFields(data);
+    }
+
+    function isValidReceiptData(data) {
+      // Base64 de una imagen comprimida (<150 KB binarios) ocupa <= ~205.000 caracteres (+ prefijo data URL)
+      return data.keys().hasAll([
+          'movementId',
+          'mimeType',
+          'dataBase64',
+          'sizeBytes',
+          'createdAt',
+          'createdBy'
+        ])
+        && isNonEmptyString(data.movementId, 64)
+        && data.mimeType in ['image/webp', 'image/jpeg']
+        && data.dataBase64 is string
+        && data.dataBase64.size() > 0
+        && data.dataBase64.size() <= 220000
+        && data.sizeBytes is int
+        && data.sizeBytes > 0
+        && data.sizeBytes <= 153600
+        && data.createdAt is string
+        && isNonEmptyString(data.createdBy, 64);
+    }
+
+    function isValidAuditLogData(data) {
+      return data.keys().hasAll([
+          'id',
+          'action',
+          'entityType',
+          'entityId',
+          'actorId',
+          'createdAt'
+        ])
+        && isNonEmptyString(data.id, 64)
+        && isNonEmptyString(data.action, 64)
+        && data.entityType in ['GROUP', 'MOVEMENT', 'RECEIPT', 'PARTICIPANT', 'SETTINGS']
+        && isNonEmptyString(data.entityId, 64)
+        && isNonEmptyString(data.actorId, 64)
+        && data.createdAt is string;
+    }
+
+    match /groups/{groupId} {
+      // Impide enumerar salas
+      allow list: if false;
+      allow get: if isSignedIn() && isValidGroupId(groupId);
+      allow create: if isSignedIn()
+        && isValidGroupId(groupId)
+        && isValidGroupData(request.resource.data)
+        && request.resource.data.id == groupId;
+      allow update: if isSignedIn()
+        && isValidGroupId(groupId)
+        && isValidGroupData(request.resource.data)
+        && request.resource.data.id == groupId
+        && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if false;
+
+      match /movements/{movementId} {
+        allow read: if isSignedIn() && isValidGroupId(groupId);
+        allow create: if isSignedIn()
+          && isValidGroupId(groupId)
+          && isValidMovementData(request.resource.data)
+          && request.resource.data.id == movementId;
+        allow update: if isSignedIn()
+          && isValidGroupId(groupId)
+          && isValidMovementData(request.resource.data)
+          && request.resource.data.id == movementId
+          && request.resource.data.type == resource.data.type
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.createdBy == resource.data.createdBy;
+        // Se usa borrado lógico (deletedAt / deletedBy), nunca delete físico
+        allow delete: if false;
+      }
+
+      match /receipts/{expenseId} {
+        allow read: if isSignedIn() && isValidGroupId(groupId);
+        allow create: if isSignedIn()
+          && isValidGroupId(groupId)
+          && isValidReceiptData(request.resource.data)
+          && request.resource.data.movementId == expenseId;
+        allow update: if isSignedIn()
+          && isValidGroupId(groupId)
+          && isValidReceiptData(request.resource.data)
+          && request.resource.data.movementId == expenseId;
+        allow delete: if isSignedIn() && isValidGroupId(groupId);
+      }
+
+      match /auditLogs/{logId} {
+        // Append-only: sin update ni delete
+        allow read: if isSignedIn() && isValidGroupId(groupId);
+        allow create: if isSignedIn()
+          && isValidGroupId(groupId)
+          && isValidAuditLogData(request.resource.data)
+          && request.resource.data.id == logId;
+        allow update, delete: if false;
+      }
+    }
+  }
+}
