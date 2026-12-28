@@ -116,8 +116,6 @@ const DEFAULT_CREDIT_CARD_METHOD: PaymentMethod = {
   isCustom: false,
 };
 
-const QUICK_SHARE_VALUES = [0.5, 1, 2] as const;
-
 type ParsedAmountResult =
   | { ok: true; minorUnits: number }
   | { ok: false; message: string };
@@ -638,11 +636,13 @@ function SplitEditor({
           <span>
             {exactSummary.hasInvalid
               ? 'Revisá los montos ingresados'
-              : exactSummary.diff === 0 && amountMinor > 0
-                ? 'Listo · coincide con el total'
-                : exactSummary.diff > 0
-                  ? `Restan ${formatMoney(exactSummary.diff, currency)}`
-                  : `Sobran ${formatMoney(-exactSummary.diff, currency)}`}
+              : amountMinor === 0 && exactSummary.sum === 0
+                ? 'Ingresá el importe total del gasto'
+                : exactSummary.diff === 0
+                  ? '✓ Total completo'
+                  : exactSummary.diff > 0
+                    ? `Faltan ${formatMoney(exactSummary.diff, currency)}`
+                    : `Sobran ${formatMoney(Math.abs(exactSummary.diff), currency)}`}
           </span>
           <span>{formatMoney(exactSummary.sum, currency)}</span>
         </div>
@@ -662,21 +662,35 @@ function SplitEditor({
             {percentSummary.hasInvalid
               ? 'Porcentaje inválido (0 a 100)'
               : Math.abs(percentSummary.diff) <= 1e-4
-                ? 'Listo · 100%'
+                ? '✓ Total 100%'
                 : percentSummary.diff > 0
-                  ? `Resta ${formatPercent(percentSummary.diff)}%`
-                  : `Sobra ${formatPercent(-percentSummary.diff)}%`}
+                  ? `Falta ${formatPercent(percentSummary.diff)}%`
+                  : `Sobra ${formatPercent(Math.abs(percentSummary.diff))}%`}
           </span>
           <span>{formatPercent(percentSummary.sum)}%</span>
         </div>
       )}
 
       {splitMode === 'SHARES' && shareSummary && (
-        <div className="flex items-center justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs font-medium text-[var(--fg-secondary)] tabular-nums">
-          <span>Total de partes</span>
-          <span className="font-bold text-[var(--fg-primary)]">
-            {formatShares(shareSummary.totalWeight)}
-          </span>
+        <div
+          className={`space-y-1.5 rounded-xl border px-3 py-2.5 text-xs ${
+            shareSummary.totalWeight <= 0
+              ? 'border-[var(--now-border)] bg-[var(--now-bg)] text-[var(--now-fg)]'
+              : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--fg-secondary)]'
+          }`}
+        >
+          <p className="leading-snug">
+            Asigná cuántas partes paga cada uno (ej. 2 = el doble que 1).
+          </p>
+          <div className="flex items-center justify-between pt-0.5 font-semibold tabular-nums">
+            <span>
+              {shareSummary.totalWeight <= 0 ? 'Asigná al menos 1 parte' : 'Total de partes'}
+            </span>
+            <span className="font-bold text-[var(--fg-primary)]">
+              {formatShares(shareSummary.totalWeight)}{' '}
+              {shareSummary.totalWeight === 1 ? 'parte' : 'partes'}
+            </span>
+          </div>
         </div>
       )}
 
@@ -686,10 +700,11 @@ function SplitEditor({
           const checked = selectedSet.has(p.id);
           const label = getParticipantLabel(p, myParticipantId, { markSelf: true });
           const currentShares = shareValues[p.id] ?? 1;
+          const shareUnit = currentShares === 1 ? 'parte' : 'partes';
 
           return (
             <div key={p.id}>
-              <div className="flex min-h-[48px] items-center gap-2 px-2 py-1">
+              <div className="flex min-h-[52px] items-center gap-2 px-2 py-1.5">
                 <button
                   type="button"
                   role="checkbox"
@@ -707,15 +722,42 @@ function SplitEditor({
                     {checked && <Check className="h-3.5 w-3.5" strokeWidth={2.75} />}
                   </span>
                   <ParticipantAvatar name={p.name} id={p.id} size="sm" />
-                  <span
-                    className={`truncate text-sm font-semibold ${
-                      checked ? 'text-[var(--fg-primary)]' : 'text-[var(--fg-muted)]'
-                    }`}
-                  >
-                    {label}
-                    {!p.active && (
-                      <span className="ml-1.5 text-xs font-normal text-[var(--fg-muted)]">
-                        (inactivo)
+                  <span className="min-w-0 flex-1">
+                    <span
+                      className={`block truncate text-sm font-semibold ${
+                        checked ? 'text-[var(--fg-primary)]' : 'text-[var(--fg-muted)]'
+                      }`}
+                    >
+                      {label}
+                      {!p.active && (
+                        <span className="ml-1.5 text-xs font-normal text-[var(--fg-muted)]">
+                          (inactivo)
+                        </span>
+                      )}
+                    </span>
+                    {splitMode === 'SHARES' && (
+                      <span
+                        className={`block truncate text-xs tabular-nums ${
+                          checked && currentShares > 0
+                            ? 'font-medium text-[var(--fg-secondary)]'
+                            : 'font-medium text-[var(--fg-muted)]'
+                        }`}
+                      >
+                        {!checked || currentShares <= 0 ? (
+                          '0 partes · No participa'
+                        ) : (
+                          <>
+                            {formatShares(currentShares)} {shareUnit}
+                            {shareSummary?.allocations ? (
+                              <>
+                                {' · '}
+                                <span className="font-bold text-[var(--fg-primary)]">
+                                  {formatMoney(shareSummary.allocations[p.id] ?? 0, currency)}
+                                </span>
+                              </>
+                            ) : null}
+                          </>
+                        )}
                       </span>
                     )}
                   </span>
@@ -758,60 +800,34 @@ function SplitEditor({
                   <div className="flex shrink-0 items-center gap-1">
                     <button
                       type="button"
+                      disabled={currentShares <= 0}
                       onClick={() =>
-                        onShareChange(p.id, Math.max(0, Number((currentShares - 0.5).toFixed(2))))
+                        onShareChange(p.id, Math.max(0, Number((currentShares - 1).toFixed(2))))
                       }
-                      className="pressable hover-surface flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 text-[var(--fg-primary)]"
-                      aria-label={`Restar parte a ${p.name}`}
+                      className="pressable hover-surface flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 text-[var(--fg-primary)] disabled:opacity-35"
+                      aria-label={`Restar 1 parte a ${p.name}`}
                     >
                       <Minus className="h-4 w-4" />
                     </button>
-                    <span className="min-w-[2.5rem] text-center text-sm font-bold text-[var(--fg-primary)] tabular-nums">
+                    <span
+                      className="min-w-[2.25rem] text-center text-sm font-bold text-[var(--fg-primary)] tabular-nums"
+                      aria-live="polite"
+                    >
                       {formatShares(currentShares)}
                     </span>
                     <button
                       type="button"
                       onClick={() =>
-                        onShareChange(p.id, Number((currentShares + 0.5).toFixed(2)))
+                        onShareChange(p.id, Number((currentShares + 1).toFixed(2)))
                       }
-                      className="pressable hover-surface flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 text-[var(--fg-primary)]"
-                      aria-label={`Sumar parte a ${p.name}`}
+                      className="pressable hover-surface flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 text-[var(--fg-primary)]"
+                      aria-label={`Sumar 1 parte a ${p.name}`}
                     >
                       <Plus className="h-4 w-4" />
                     </button>
                   </div>
                 )}
               </div>
-
-              {checked && splitMode === 'SHARES' && (
-                <div className="flex items-center justify-between gap-2 pb-2 pl-10 pr-2.5">
-                  <div className="flex items-center gap-1">
-                    {QUICK_SHARE_VALUES.map((val) => {
-                      const isCurrent = Math.abs(currentShares - val) < 1e-6;
-                      return (
-                        <button
-                          key={val}
-                          type="button"
-                          aria-pressed={isCurrent}
-                          onClick={() => onShareChange(p.id, val)}
-                          className={`pressable min-h-[44px] min-w-[44px] rounded-lg border px-2 text-xs font-semibold tabular-nums ${
-                            isCurrent
-                              ? 'border-[var(--action-bg)] bg-[var(--action-bg)] text-[var(--action-fg)]'
-                              : 'hover-surface border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--fg-secondary)]'
-                          }`}
-                        >
-                          {formatShares(val)}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  {shareSummary?.allocations && (
-                    <span className="text-xs font-semibold text-[var(--fg-secondary)] tabular-nums">
-                      {formatMoney(shareSummary.allocations[p.id] ?? 0, currency)}
-                    </span>
-                  )}
-                </div>
-              )}
             </div>
           );
         })}
@@ -2271,245 +2287,244 @@ function MovementSheetForm({
               </div>
             </div>
 
-            {/* 4. Dos filas táctiles obvias: Pagó + Participan */}
-            <div className="divide-y divide-[var(--border-subtle)] overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
-              {/* Fila 1 — Pagó */}
-              <div>
-                <button
-                  type="button"
-                  onClick={() => togglePanel('payers')}
-                  aria-expanded={activePanel === 'payers'}
-                  className="pressable hover-surface flex min-h-[56px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left"
-                >
-                  <span className="shrink-0 text-sm font-semibold text-[var(--fg-secondary)]">
-                    Pagó
-                  </span>
-                  <span className="flex min-w-0 items-center gap-2">
-                    {!isMultiPayer && singlePayer && (
-                      <ParticipantAvatar
-                        name={singlePayer.name}
-                        id={singlePayer.id}
-                        size="xs"
-                      />
-                    )}
-                    <span className="truncate text-sm font-bold text-[var(--fg-primary)]">
-                      {payerRowSummary}
-                    </span>
-                    <ChevronDown
-                      className={`h-4 w-4 shrink-0 text-[var(--fg-muted)] transition-transform duration-200 ${
-                        activePanel === 'payers' ? 'rotate-180' : ''
-                      }`}
+            {/* 4. Tarjeta Pagó — con margen inferior propio respecto a Participan */}
+            <div className="mb-3.5 overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+              <button
+                type="button"
+                onClick={() => togglePanel('payers')}
+                aria-expanded={activePanel === 'payers'}
+                className="pressable hover-surface flex min-h-[56px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left"
+              >
+                <span className="shrink-0 text-sm font-semibold text-[var(--fg-secondary)]">
+                  Pagó
+                </span>
+                <span className="flex min-w-0 items-center gap-2">
+                  {!isMultiPayer && singlePayer && (
+                    <ParticipantAvatar
+                      name={singlePayer.name}
+                      id={singlePayer.id}
+                      size="xs"
                     />
+                  )}
+                  <span className="truncate text-sm font-bold text-[var(--fg-primary)]">
+                    {payerRowSummary}
                   </span>
-                </button>
+                  <ChevronDown
+                    className={`h-4 w-4 shrink-0 text-[var(--fg-muted)] transition-transform duration-200 ${
+                      activePanel === 'payers' ? 'rotate-180' : ''
+                    }`}
+                  />
+                </span>
+              </button>
 
-                <Collapsible open={activePanel === 'payers'}>
-                  <div className="space-y-3.5 border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)]/45 p-3">
-                    {!isMultiPayer ? (
-                      <div className="space-y-1.5">
-                        <span className="text-xs font-bold text-[var(--fg-secondary)]">
-                          ¿Quién pagó?
-                        </span>
-                        <div className="flex flex-wrap gap-1.5">
-                          {visibleParticipants.map((p) => {
-                            const selected = singlePayerId === p.id;
-                            return (
-                              <button
-                                key={p.id}
-                                type="button"
-                                onClick={() => handleSinglePayerChange(p.id)}
-                                aria-pressed={selected}
-                                className={`pressable inline-flex min-h-[44px] items-center gap-2 rounded-full border px-3 text-xs font-semibold transition-colors ${
-                                  selected
-                                    ? 'border-[var(--action-bg)] bg-[var(--action-bg)] text-[var(--action-fg)]'
-                                    : 'hover-surface border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--fg-primary)]'
-                                }`}
-                              >
-                                <ParticipantAvatar name={p.name} id={p.id} size="xs" />
-                                <span>
-                                  {getParticipantLabel(p, myParticipantId, { markSelf: true })}
-                                </span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="space-y-3">
-                        <div
-                          className="grid grid-cols-2 gap-1 rounded-full bg-[var(--bg-subtle)] p-1"
-                          role="tablist"
-                          aria-label="Modo de varios pagadores"
-                        >
-                          {(
-                            [
-                              { value: 'EQUAL', label: 'En partes iguales' },
-                              { value: 'EXACT', label: 'Montos exactos' },
-                            ] as const
-                          ).map((opt) => (
+              <Collapsible open={activePanel === 'payers'}>
+                <div className="space-y-4 border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)]/45 px-3.5 pt-3.5 pb-4">
+                  {!isMultiPayer ? (
+                    <div className="pb-1">
+                      <span className="mb-2.5 block text-xs font-bold text-[var(--fg-secondary)]">
+                        ¿Quién pagó?
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {visibleParticipants.map((p) => {
+                          const selected = singlePayerId === p.id;
+                          return (
                             <button
-                              key={opt.value}
+                              key={p.id}
                               type="button"
-                              role="tab"
-                              aria-selected={multiPayerMode === opt.value}
-                              onClick={() => handleMultiPayerModeChange(opt.value)}
-                              className={`pressable min-h-[44px] rounded-full text-xs font-bold transition-colors ${
-                                multiPayerMode === opt.value
-                                  ? 'bg-[var(--bg-surface)] text-[var(--fg-primary)] shadow-sm'
-                                  : 'text-[var(--fg-secondary)]'
+                              onClick={() => handleSinglePayerChange(p.id)}
+                              aria-pressed={selected}
+                              className={`pressable inline-flex min-h-[44px] items-center gap-2 rounded-full border px-3 text-xs font-semibold transition-colors ${
+                                selected
+                                  ? 'border-[var(--action-bg)] bg-[var(--action-bg)] text-[var(--action-fg)]'
+                                  : 'hover-surface border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--fg-primary)]'
                               }`}
                             >
-                              {opt.label}
+                              <ParticipantAvatar name={p.name} id={p.id} size="xs" />
+                              <span>
+                                {getParticipantLabel(p, myParticipantId, { markSelf: true })}
+                              </span>
                             </button>
-                          ))}
-                        </div>
-
-                        {multiPayerMode === 'EXACT' && multiPayerExactSummary && (
-                          <div
-                            className={`flex min-h-[40px] items-center justify-between rounded-xl border px-3 py-2 text-xs font-bold tabular-nums ${
-                              multiPayerExactSummary.hasInvalid
-                                ? 'border-[var(--now-border)] bg-[var(--now-bg)] text-[var(--now-fg)]'
-                                : multiPayerExactSummary.diff === 0 && amountMinor > 0
-                                  ? 'border-[var(--later-border)] bg-[var(--later-bg)] text-[var(--later-fg)]'
-                                  : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--fg-secondary)]'
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      <div
+                        className="grid grid-cols-2 gap-1 rounded-full bg-[var(--bg-subtle)] p-1"
+                        role="tablist"
+                        aria-label="Modo de varios pagadores"
+                      >
+                        {(
+                          [
+                            { value: 'EQUAL', label: 'En partes iguales' },
+                            { value: 'EXACT', label: 'Montos exactos' },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            role="tab"
+                            aria-selected={multiPayerMode === opt.value}
+                            onClick={() => handleMultiPayerModeChange(opt.value)}
+                            className={`pressable min-h-[44px] rounded-full text-xs font-bold transition-colors ${
+                              multiPayerMode === opt.value
+                                ? 'bg-[var(--bg-surface)] text-[var(--fg-primary)] shadow-sm'
+                                : 'text-[var(--fg-secondary)]'
                             }`}
                           >
-                            <span>
-                              {multiPayerExactSummary.hasInvalid
-                                ? 'Revisá los montos ingresados'
-                                : multiPayerExactSummary.diff === 0 && amountMinor > 0
-                                  ? 'Coincide con el total'
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      {multiPayerMode === 'EXACT' && multiPayerExactSummary && (
+                        <div
+                          className={`flex min-h-[40px] items-center justify-between rounded-xl border px-3 py-2 text-xs font-bold tabular-nums ${
+                            multiPayerExactSummary.hasInvalid
+                              ? 'border-[var(--now-border)] bg-[var(--now-bg)] text-[var(--now-fg)]'
+                              : multiPayerExactSummary.diff === 0 && amountMinor > 0
+                                ? 'border-[var(--later-border)] bg-[var(--later-bg)] text-[var(--later-fg)]'
+                                : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--fg-secondary)]'
+                          }`}
+                        >
+                          <span>
+                            {multiPayerExactSummary.hasInvalid
+                              ? 'Revisá los montos ingresados'
+                              : amountMinor === 0 && multiPayerExactSummary.sum === 0
+                                ? 'Ingresá el importe total del gasto'
+                                : multiPayerExactSummary.diff === 0
+                                  ? '✓ Total completo'
                                   : multiPayerExactSummary.diff > 0
                                     ? `Faltan ${formatMoney(multiPayerExactSummary.diff, currency)}`
-                                    : `Sobran ${formatMoney(-multiPayerExactSummary.diff, currency)}`}
-                            </span>
-                            <span>{formatMoney(multiPayerExactSummary.sum, currency)}</span>
-                          </div>
-                        )}
-
-                        <div className="divide-y divide-[var(--border-subtle)] overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
-                          {visibleParticipants.map((p) => {
-                            const checked = multiPayerIds.includes(p.id);
-
-                            return (
-                              <div key={p.id} className="px-3 py-2.5">
-                                <div className="flex min-h-[44px] items-center gap-2.5">
-                                  <button
-                                    type="button"
-                                    role="checkbox"
-                                    aria-checked={checked}
-                                    onClick={() => handleToggleMultiPayerParticipant(p.id)}
-                                    className="pressable flex min-h-[44px] min-w-0 flex-1 items-center gap-2.5 text-left"
-                                  >
-                                    <span
-                                      className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${
-                                        checked
-                                          ? 'border-[var(--action-bg)] bg-[var(--action-bg)] text-[var(--action-fg)]'
-                                          : 'border-[var(--border-strong)] bg-[var(--bg-surface)]'
-                                      }`}
-                                    >
-                                      {checked && (
-                                        <Check className="h-3.5 w-3.5" strokeWidth={2.75} />
-                                      )}
-                                    </span>
-                                    <ParticipantAvatar name={p.name} id={p.id} size="sm" />
-                                    <span className="truncate text-sm font-semibold text-[var(--fg-primary)]">
-                                      {getParticipantLabel(p, myParticipantId, { markSelf: true })}
-                                    </span>
-                                  </button>
-
-                                  {checked &&
-                                    multiPayerMode === 'EQUAL' &&
-                                    multiPayerEqualAllocations && (
-                                      <span className="shrink-0 text-sm font-bold text-[var(--fg-primary)] tabular-nums">
-                                        {formatMoney(multiPayerEqualAllocations[p.id] ?? 0, currency)}
-                                      </span>
-                                    )}
-
-                                  {checked && multiPayerMode === 'EXACT' && (
-                                    <input
-                                      type="text"
-                                      inputMode="decimal"
-                                      value={multiPayerAmountInputs[p.id] ?? ''}
-                                      onChange={(e) =>
-                                        setMultiPayerAmountInputs((cur) => ({
-                                          ...cur,
-                                          [p.id]: e.target.value,
-                                        }))
-                                      }
-                                      placeholder="0,00"
-                                      aria-label={`Monto pagado por ${p.name}`}
-                                      className="h-11 w-28 shrink-0 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 text-right text-base sm:text-sm font-bold text-[var(--fg-primary)] tabular-nums"
-                                    />
-                                  )}
-                                </div>
-                              </div>
-                            );
-                          })}
+                                    : `Sobran ${formatMoney(Math.abs(multiPayerExactSummary.diff), currency)}`}
+                          </span>
+                          <span>{formatMoney(multiPayerExactSummary.sum, currency)}</span>
                         </div>
+                      )}
+
+                      <div className="divide-y divide-[var(--border-subtle)] overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+                        {visibleParticipants.map((p) => {
+                          const checked = multiPayerIds.includes(p.id);
+
+                          return (
+                            <div key={p.id} className="px-3 py-2.5">
+                              <div className="flex min-h-[44px] items-center gap-2.5">
+                                <button
+                                  type="button"
+                                  role="checkbox"
+                                  aria-checked={checked}
+                                  onClick={() => handleToggleMultiPayerParticipant(p.id)}
+                                  className="pressable flex min-h-[44px] min-w-0 flex-1 items-center gap-2.5 text-left"
+                                >
+                                  <span
+                                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${
+                                      checked
+                                        ? 'border-[var(--action-bg)] bg-[var(--action-bg)] text-[var(--action-fg)]'
+                                        : 'border-[var(--border-strong)] bg-[var(--bg-surface)]'
+                                    }`}
+                                  >
+                                    {checked && (
+                                      <Check className="h-3.5 w-3.5" strokeWidth={2.75} />
+                                    )}
+                                  </span>
+                                  <ParticipantAvatar name={p.name} id={p.id} size="sm" />
+                                  <span className="truncate text-sm font-semibold text-[var(--fg-primary)]">
+                                    {getParticipantLabel(p, myParticipantId, { markSelf: true })}
+                                  </span>
+                                </button>
+
+                                {checked &&
+                                  multiPayerMode === 'EQUAL' &&
+                                  multiPayerEqualAllocations && (
+                                    <span className="shrink-0 text-sm font-bold text-[var(--fg-primary)] tabular-nums">
+                                      {formatMoney(multiPayerEqualAllocations[p.id] ?? 0, currency)}
+                                    </span>
+                                  )}
+
+                                {checked && multiPayerMode === 'EXACT' && (
+                                  <input
+                                    type="text"
+                                    inputMode="decimal"
+                                    value={multiPayerAmountInputs[p.id] ?? ''}
+                                    onChange={(e) =>
+                                      setMultiPayerAmountInputs((cur) => ({
+                                        ...cur,
+                                        [p.id]: e.target.value,
+                                      }))
+                                    }
+                                    placeholder="0,00"
+                                    aria-label={`Monto pagado por ${p.name}`}
+                                    className="h-11 w-28 shrink-0 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 text-right text-base sm:text-sm font-bold text-[var(--fg-primary)] tabular-nums"
+                                  />
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
                       </div>
-                    )}
-
-                    {/* Bloque 3: botón discreto para cambiar entre uno y varios pagadores */}
-                    <div className="flex items-center justify-end border-t border-[var(--border-subtle)]/70 pt-2">
-                      <button
-                        type="button"
-                        onClick={handleToggleMultiPayer}
-                        className="pressable inline-flex min-h-[44px] items-center rounded-full px-3.5 text-xs font-bold text-[var(--fg-secondary)] hover:bg-[var(--bg-surface)] hover:text-[var(--fg-primary)]"
-                      >
-                        {isMultiPayer ? 'Pagó una sola persona' : 'Pagaron entre varios'}
-                      </button>
                     </div>
+                  )}
+
+                  {/* Botón discreto para cambiar entre uno y varios pagadores */}
+                  <div className="flex items-center justify-end border-t border-[var(--border-subtle)]/70 pt-2">
+                    <button
+                      type="button"
+                      onClick={handleToggleMultiPayer}
+                      className="pressable inline-flex min-h-[44px] items-center rounded-full px-3.5 text-xs font-bold text-[var(--fg-secondary)] hover:bg-[var(--bg-surface)] hover:text-[var(--fg-primary)]"
+                    >
+                      {isMultiPayer ? 'Pagó una sola persona' : 'Pagaron entre varios'}
+                    </button>
                   </div>
-                </Collapsible>
-              </div>
+                </div>
+              </Collapsible>
+            </div>
 
-              {/* Fila 2 — Participan */}
-              <div>
-                <button
-                  type="button"
-                  onClick={() => togglePanel('split')}
-                  aria-expanded={activePanel === 'split'}
-                  className="pressable hover-surface flex min-h-[56px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left"
-                >
-                  <span className="shrink-0 text-sm font-semibold text-[var(--fg-secondary)]">
-                    Participan
+            {/* 5. Tarjeta Participan */}
+            <div className="overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+              <button
+                type="button"
+                onClick={() => togglePanel('split')}
+                aria-expanded={activePanel === 'split'}
+                className="pressable hover-surface flex min-h-[56px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left"
+              >
+                <span className="shrink-0 text-sm font-semibold text-[var(--fg-secondary)]">
+                  Participan
+                </span>
+                <span className="flex min-w-0 items-center gap-2">
+                  <span className="truncate text-sm font-bold text-[var(--fg-primary)]">
+                    {splitRowSummary}
                   </span>
-                  <span className="flex min-w-0 items-center gap-2">
-                    <span className="truncate text-sm font-bold text-[var(--fg-primary)]">
-                      {splitRowSummary}
-                    </span>
-                    <ChevronDown
-                      className={`h-4 w-4 shrink-0 text-[var(--fg-muted)] transition-transform duration-200 ${
-                        activePanel === 'split' ? 'rotate-180' : ''
-                      }`}
-                    />
-                  </span>
-                </button>
-
-                <Collapsible open={activePanel === 'split'}>
-                  <SplitEditor
-                    participants={visibleParticipants}
-                    myParticipantId={myParticipantId}
-                    currency={currency}
-                    amountMinor={amountMinor}
-                    splitMode={splitMode}
-                    selectedIds={selectedBeneficiaryIds}
-                    exactInputs={exactInputs}
-                    percentInputs={percentInputs}
-                    shareValues={shareValues}
-                    onSplitModeChange={handleSplitModeChange}
-                    onToggleParticipant={handleToggleBeneficiary}
-                    onSelectAll={handleSelectAllBeneficiaries}
-                    onSelectNone={handleSelectNoBeneficiaries}
-                    onExactChange={(id, val) => setExactInputs((prev) => ({ ...prev, [id]: val }))}
-                    onPercentChange={(id, val) =>
-                      setPercentInputs((prev) => ({ ...prev, [id]: val }))
-                    }
-                    onShareChange={(id, val) => setShareValues((prev) => ({ ...prev, [id]: val }))}
+                  <ChevronDown
+                    className={`h-4 w-4 shrink-0 text-[var(--fg-muted)] transition-transform duration-200 ${
+                      activePanel === 'split' ? 'rotate-180' : ''
+                    }`}
                   />
-                </Collapsible>
-              </div>
+                </span>
+              </button>
+
+              <Collapsible open={activePanel === 'split'}>
+                <SplitEditor
+                  participants={visibleParticipants}
+                  myParticipantId={myParticipantId}
+                  currency={currency}
+                  amountMinor={amountMinor}
+                  splitMode={splitMode}
+                  selectedIds={selectedBeneficiaryIds}
+                  exactInputs={exactInputs}
+                  percentInputs={percentInputs}
+                  shareValues={shareValues}
+                  onSplitModeChange={handleSplitModeChange}
+                  onToggleParticipant={handleToggleBeneficiary}
+                  onSelectAll={handleSelectAllBeneficiaries}
+                  onSelectNone={handleSelectNoBeneficiaries}
+                  onExactChange={(id, val) => setExactInputs((prev) => ({ ...prev, [id]: val }))}
+                  onPercentChange={(id, val) =>
+                    setPercentInputs((prev) => ({ ...prev, [id]: val }))
+                  }
+                  onShareChange={(id, val) => setShareValues((prev) => ({ ...prev, [id]: val }))}
+                />
+              </Collapsible>
             </div>
 
             {/* 5. Un único bloque colapsable: Más opciones */}
