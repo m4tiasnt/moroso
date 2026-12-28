@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState, type ChangeEvent, type RefObject } from 'react';
 import {
-  ArrowLeftRight,
+  ArrowUpDown,
   Calendar,
   Check,
   ChevronDown,
@@ -9,6 +9,7 @@ import {
   Minus,
   Paperclip,
   Plus,
+  Search,
   SlidersHorizontal,
   Trash2,
   X,
@@ -223,7 +224,12 @@ function buildInitialBeneficiaryState(
     editingMovement &&
     (editingMovement.type === 'EXPENSE' || editingMovement.type === 'INCOME')
   ) {
-    const selectedIds = editingMovement.beneficiaries.map((b) => b.participantId);
+    for (const id of activeIds) {
+      shareValues[id] = 0;
+    }
+    const selectedIds = editingMovement.beneficiaries
+      .filter((b) => editingMovement.splitMode !== 'SHARES' || (b.shares ?? 0) > 0)
+      .map((b) => b.participantId);
     for (const b of editingMovement.beneficiaries) {
       if (b.amountMinor !== undefined) {
         exactInputs[b.participantId] = minorToInputString(b.amountMinor);
@@ -699,7 +705,7 @@ function SplitEditor({
         {participants.map((p) => {
           const checked = selectedSet.has(p.id);
           const label = getParticipantLabel(p, myParticipantId, { markSelf: true });
-          const currentShares = shareValues[p.id] ?? 1;
+          const currentShares = checked ? (shareValues[p.id] ?? 1) : 0;
           const shareUnit = currentShares === 1 ? 'parte' : 'partes';
 
           return (
@@ -796,11 +802,11 @@ function SplitEditor({
                   </div>
                 )}
 
-                {checked && splitMode === 'SHARES' && (
+                {splitMode === 'SHARES' && (
                   <div className="flex shrink-0 items-center gap-1">
                     <button
                       type="button"
-                      disabled={currentShares <= 0}
+                      disabled={!checked || currentShares <= 0}
                       onClick={() =>
                         onShareChange(p.id, Math.max(0, Number((currentShares - 1).toFixed(2))))
                       }
@@ -810,7 +816,11 @@ function SplitEditor({
                       <Minus className="h-4 w-4" />
                     </button>
                     <span
-                      className="min-w-[2.25rem] text-center text-sm font-bold text-[var(--fg-primary)] tabular-nums"
+                      className={`min-w-[2.25rem] text-center text-sm font-bold tabular-nums ${
+                        checked && currentShares > 0
+                          ? 'text-[var(--fg-primary)]'
+                          : 'text-[var(--fg-muted)]'
+                      }`}
                       aria-live="polite"
                     >
                       {formatShares(currentShares)}
@@ -1144,6 +1154,8 @@ function MovementSheetForm({
     if (initialTransfer) return initialTransfer.toParticipantId;
     return defaultOtherId;
   });
+  const [openTransferPicker, setOpenTransferPicker] = useState<'from' | 'to' | null>(null);
+  const [transferSearch, setTransferSearch] = useState<string>('');
   // Income fields
   const [receivedByParticipantId, setReceivedByParticipantId] = useState<string>(() => {
     if (editingMovement?.type === 'INCOME') return editingMovement.receivedByParticipantId;
@@ -1407,10 +1419,15 @@ function MovementSheetForm({
         }));
       }
     } else if (nextMode === 'SHARES') {
+      const selectedSet = new Set(selectedBeneficiaryIds);
       setShareValues((prev) => {
         const next = { ...prev };
-        for (const id of selectedBeneficiaryIds) {
-          if (next[id] === undefined) next[id] = 1;
+        for (const p of visibleParticipants) {
+          if (selectedSet.has(p.id)) {
+            if ((next[p.id] ?? 0) <= 0) next[p.id] = 1;
+          } else {
+            next[p.id] = 0;
+          }
         }
         return next;
       });
@@ -1418,14 +1435,30 @@ function MovementSheetForm({
   };
 
   const handleToggleBeneficiary = (participantId: string) => {
+    const isCurrentlySelected = selectedBeneficiaryIds.includes(participantId);
     setSelectedBeneficiaryIds((prev) => {
       if (prev.includes(participantId)) {
         return prev.filter((id) => id !== participantId);
       }
       return [...prev, participantId];
     });
-    if (splitMode === 'SHARES' && shareValues[participantId] === undefined) {
-      setShareValues((prev) => ({ ...prev, [participantId]: 1 }));
+    if (splitMode === 'SHARES') {
+      setShareValues((prev) => ({
+        ...prev,
+        [participantId]: isCurrentlySelected ? 0 : 1,
+      }));
+    }
+  };
+
+  const handleShareChange = (participantId: string, value: number) => {
+    const clamped = Math.max(0, value);
+    setShareValues((prev) => ({ ...prev, [participantId]: clamped }));
+    if (clamped <= 0) {
+      setSelectedBeneficiaryIds((prev) => prev.filter((id) => id !== participantId));
+    } else {
+      setSelectedBeneficiaryIds((prev) =>
+        prev.includes(participantId) ? prev : [...prev, participantId]
+      );
     }
   };
 
@@ -1436,7 +1469,7 @@ function MovementSheetForm({
       setShareValues((prev) => {
         const next = { ...prev };
         for (const id of ids) {
-          if (next[id] === undefined) next[id] = 1;
+          if ((next[id] ?? 0) <= 0) next[id] = 1;
         }
         return next;
       });
@@ -1445,6 +1478,15 @@ function MovementSheetForm({
 
   const handleSelectNoBeneficiaries = () => {
     setSelectedBeneficiaryIds([]);
+    if (splitMode === 'SHARES') {
+      setShareValues((prev) => {
+        const next = { ...prev };
+        for (const p of visibleParticipants) {
+          next[p.id] = 0;
+        }
+        return next;
+      });
+    }
   };
 
   const handleReceiptChange = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -1470,6 +1512,29 @@ function MovementSheetForm({
   const handleSwapTransferParticipants = () => {
     setFromParticipantId(toParticipantId);
     setToParticipantId(fromParticipantId);
+    setOpenTransferPicker(null);
+    setTransferSearch('');
+  };
+
+  const handleToggleTransferPicker = (target: 'from' | 'to') => {
+    setTransferSearch('');
+    setOpenTransferPicker((prev) => (prev === target ? null : target));
+  };
+
+  const handleSelectTransferParticipant = (target: 'from' | 'to', participantId: string) => {
+    if (target === 'from') {
+      if (participantId === toParticipantId) {
+        setToParticipantId(fromParticipantId);
+      }
+      setFromParticipantId(participantId);
+    } else {
+      if (participantId === fromParticipantId) {
+        setFromParticipantId(toParticipantId);
+      }
+      setToParticipantId(participantId);
+    }
+    setOpenTransferPicker(null);
+    setTransferSearch('');
   };
 
   const showError = (msg: string, panel?: ExpandableSection) => {
@@ -2522,7 +2587,7 @@ function MovementSheetForm({
                   onPercentChange={(id, val) =>
                     setPercentInputs((prev) => ({ ...prev, [id]: val }))
                   }
-                  onShareChange={(id, val) => setShareValues((prev) => ({ ...prev, [id]: val }))}
+                  onShareChange={handleShareChange}
                 />
               </Collapsible>
             </div>
@@ -2611,68 +2676,227 @@ function MovementSheetForm({
                 </div>
               </div>
             ) : (
-              <div className="space-y-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5">
-                {(
-                  [
-                    {
-                      id: 'from',
-                      label: 'De quién',
-                      selectedId: fromParticipantId,
-                      onSelect: setFromParticipantId,
-                      showSwap: true,
-                    },
-                    {
-                      id: 'to',
-                      label: 'A quién',
-                      selectedId: toParticipantId,
-                      onSelect: setToParticipantId,
-                      showSwap: false,
-                    },
-                  ] as const
-                ).map((section) => (
-                  <div key={section.id} className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-[var(--fg-secondary)]">
-                        {section.label}
-                      </span>
-                      {section.showSwap && (
-                        <button
-                          type="button"
-                          onClick={handleSwapTransferParticipants}
-                          className="pressable hover-surface inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 text-xs font-semibold text-[var(--fg-primary)]"
-                          aria-label="Intercambiar quién paga y quién recibe"
+              (() => {
+                const fromParticipant = participantById.get(fromParticipantId);
+                const toParticipant = participantById.get(toParticipantId);
+                const showTransferSearch =
+                  activeParticipants.length >= 6 || visibleParticipants.length >= 6;
+
+                const renderTransferPicker = (target: 'from' | 'to') => {
+                  const selectedId =
+                    target === 'from' ? fromParticipantId : toParticipantId;
+                  const query = transferSearch.trim().toLowerCase();
+                  const filteredParticipants = query
+                    ? visibleParticipants.filter((p) =>
+                        p.name.toLowerCase().includes(query)
+                      )
+                    : visibleParticipants;
+
+                  return (
+                    <div className="space-y-2 border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)]/45 p-3">
+                      {showTransferSearch && (
+                        <div className="relative flex items-center">
+                          <Search
+                            className="pointer-events-none absolute left-3 h-4 w-4 text-[var(--fg-muted)]"
+                            aria-hidden="true"
+                          />
+                          <input
+                            type="text"
+                            value={transferSearch}
+                            onChange={(e) => setTransferSearch(e.target.value)}
+                            placeholder="Buscar persona…"
+                            aria-label={
+                              target === 'from'
+                                ? 'Buscar quién paga'
+                                : 'Buscar quién recibe'
+                            }
+                            className="min-h-[44px] w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] py-2 pr-3 pl-9 text-base font-medium text-[var(--fg-primary)] placeholder:text-[var(--fg-muted)] focus:border-[var(--fg-primary)] focus:outline-none sm:text-sm"
+                          />
+                        </div>
+                      )}
+
+                      {filteredParticipants.length === 0 ? (
+                        <p className="py-4 text-center text-xs font-medium text-[var(--fg-muted)]">
+                          No encontramos a nadie con ese nombre.
+                        </p>
+                      ) : (
+                        <div
+                          className="max-h-56 divide-y divide-[var(--border-subtle)] overflow-y-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                          role="listbox"
+                          aria-label={
+                            target === 'from'
+                              ? 'Elegir quién paga'
+                              : 'Elegir quién recibe'
+                          }
                         >
-                          <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Invertir</span>
-                        </button>
+                          {filteredParticipants.map((p) => {
+                            const selected = p.id === selectedId;
+                            return (
+                              <button
+                                key={p.id}
+                                type="button"
+                                role="option"
+                                aria-selected={selected}
+                                onClick={() =>
+                                  handleSelectTransferParticipant(target, p.id)
+                                }
+                                className={`pressable flex min-h-[44px] w-full items-center justify-between gap-2.5 px-3 py-2 text-left transition-colors ${
+                                  selected
+                                    ? 'bg-[var(--bg-subtle)]/75'
+                                    : 'hover-surface'
+                                }`}
+                              >
+                                <span className="flex min-w-0 flex-1 items-center gap-2.5">
+                                  <ParticipantAvatar
+                                    name={p.name}
+                                    id={p.id}
+                                    size="xs"
+                                  />
+                                  <span className="flex min-w-0 items-center gap-1.5">
+                                    <span
+                                      className={`truncate text-sm ${
+                                        selected
+                                          ? 'font-bold text-[var(--fg-primary)]'
+                                          : 'font-semibold text-[var(--fg-primary)]'
+                                      }`}
+                                    >
+                                      {p.name}
+                                    </span>
+                                    {p.id === myParticipantId && (
+                                      <span className="shrink-0 text-xs font-semibold text-[var(--fg-muted)]">
+                                        (vos)
+                                      </span>
+                                    )}
+                                    {!p.active && (
+                                      <span className="shrink-0 text-xs font-normal text-[var(--fg-muted)]">
+                                        (inactivo)
+                                      </span>
+                                    )}
+                                  </span>
+                                </span>
+                                {selected && (
+                                  <Check
+                                    className="h-4 w-4 shrink-0 text-[var(--fg-primary)]"
+                                    strokeWidth={2.5}
+                                    aria-hidden="true"
+                                  />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
                       )}
                     </div>
-                    <div className="flex flex-wrap gap-1.5" role="group" aria-label={section.label}>
-                      {visibleParticipants.map((p) => {
-                        const selected = section.selectedId === p.id;
-                        return (
-                          <button
-                            key={p.id}
-                            type="button"
-                            onClick={() => section.onSelect(p.id)}
-                            aria-pressed={selected}
-                            className={`pressable inline-flex min-h-[44px] items-center gap-2 rounded-full border px-3 text-xs font-semibold transition-colors ${
-                              selected
-                                ? 'border-[var(--action-bg)] bg-[var(--action-bg)] text-[var(--action-fg)]'
-                                : 'hover-surface border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--fg-primary)]'
-                            }`}
-                          >
-                            <ParticipantAvatar name={p.name} id={p.id} size="xs" />
-                            <span>
-                              {getParticipantLabel(p, myParticipantId, { markSelf: true })}
+                  );
+                };
+
+                return (
+                  <div className="overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+                    {/* De */}
+                    <button
+                      type="button"
+                      onClick={() => handleToggleTransferPicker('from')}
+                      aria-expanded={openTransferPicker === 'from'}
+                      className="pressable hover-surface flex min-h-[56px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left"
+                    >
+                      <span className="flex min-w-0 flex-1 items-center gap-2.5">
+                        <span className="w-10 shrink-0 text-[11px] font-bold uppercase tracking-wide text-[var(--fg-muted)]">
+                          De
+                        </span>
+                        <ParticipantAvatar
+                          name={fromParticipant?.name ?? '?'}
+                          id={fromParticipantId}
+                          size="sm"
+                        />
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <span className="truncate text-sm font-bold text-[var(--fg-primary)]">
+                            {fromParticipant?.name ?? 'Participante'}
+                          </span>
+                          {fromParticipantId === myParticipantId && (
+                            <span className="shrink-0 text-xs font-semibold text-[var(--fg-muted)]">
+                              (vos)
                             </span>
-                          </button>
-                        );
-                      })}
+                          )}
+                        </span>
+                      </span>
+                      <span className="flex shrink-0 items-center gap-1 text-xs font-semibold text-[var(--fg-secondary)]">
+                        <span>Cambiar</span>
+                        <ChevronDown
+                          className={`h-4 w-4 text-[var(--fg-muted)] transition-transform duration-200 ${
+                            openTransferPicker === 'from' ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </span>
+                    </button>
+
+                    <Collapsible open={openTransferPicker === 'from'}>
+                      {renderTransferPicker('from')}
+                    </Collapsible>
+
+                    {/* Divider con Invertir */}
+                    <div className="flex items-center px-3.5">
+                      <div
+                        className="h-px flex-1 bg-[var(--border-subtle)]"
+                        aria-hidden="true"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleSwapTransferParticipants}
+                        className="pressable hover-surface mx-2 inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/70 px-3 text-xs font-semibold text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
+                        aria-label="Intercambiar quién paga y quién recibe"
+                      >
+                        <ArrowUpDown className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Invertir</span>
+                      </button>
+                      <div
+                        className="h-px flex-1 bg-[var(--border-subtle)]"
+                        aria-hidden="true"
+                      />
                     </div>
+
+                    {/* Para */}
+                    <button
+                      type="button"
+                      onClick={() => handleToggleTransferPicker('to')}
+                      aria-expanded={openTransferPicker === 'to'}
+                      className="pressable hover-surface flex min-h-[56px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left"
+                    >
+                      <span className="flex min-w-0 flex-1 items-center gap-2.5">
+                        <span className="w-10 shrink-0 text-[11px] font-bold uppercase tracking-wide text-[var(--fg-muted)]">
+                          Para
+                        </span>
+                        <ParticipantAvatar
+                          name={toParticipant?.name ?? '?'}
+                          id={toParticipantId}
+                          size="sm"
+                        />
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <span className="truncate text-sm font-bold text-[var(--fg-primary)]">
+                            {toParticipant?.name ?? 'Participante'}
+                          </span>
+                          {toParticipantId === myParticipantId && (
+                            <span className="shrink-0 text-xs font-semibold text-[var(--fg-muted)]">
+                              (vos)
+                            </span>
+                          )}
+                        </span>
+                      </span>
+                      <span className="flex shrink-0 items-center gap-1 text-xs font-semibold text-[var(--fg-secondary)]">
+                        <span>Cambiar</span>
+                        <ChevronDown
+                          className={`h-4 w-4 text-[var(--fg-muted)] transition-transform duration-200 ${
+                            openTransferPicker === 'to' ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </span>
+                    </button>
+
+                    <Collapsible open={openTransferPicker === 'to'}>
+                      {renderTransferPicker('to')}
+                    </Collapsible>
                   </div>
-                ))}
-              </div>
+                );
+              })()
             )}
 
             {renderMoreOptionsBlock()}
@@ -2855,7 +3079,7 @@ function MovementSheetForm({
                     onPercentChange={(id, val) =>
                       setPercentInputs((prev) => ({ ...prev, [id]: val }))
                     }
-                    onShareChange={(id, val) => setShareValues((prev) => ({ ...prev, [id]: val }))}
+                    onShareChange={handleShareChange}
                   />
                 </Collapsible>
               </div>
