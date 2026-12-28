@@ -842,16 +842,24 @@ export function GroupPage({ demoMode = false }: GroupPageProps) {
             <div
               role="tablist"
               aria-label="Vistas del grupo"
-              className="grid grid-cols-2 rounded-xl bg-[var(--bg-subtle)] p-1"
+              className="relative grid grid-cols-2 rounded-xl bg-[var(--bg-subtle)] p-1"
             >
+              <span
+                aria-hidden="true"
+                className="segmented-indicator pointer-events-none absolute inset-y-1 left-1 w-[calc(50%-0.25rem)] rounded-[9px] bg-[var(--bg-surface)] shadow-[0_1px_2px_rgba(20,20,22,0.08)] ring-1 ring-black/[0.04] dark:ring-white/[0.08]"
+                style={{
+                  transform:
+                    activeView === 'expenses' ? 'translateX(100%)' : 'translateX(0%)',
+                }}
+              />
               <button
                 type="button"
                 role="tab"
                 aria-selected={activeView === 'summary'}
                 onClick={() => setActiveView('summary')}
-                className={`pressable min-h-[44px] rounded-[9px] text-sm font-bold transition-colors ${
+                className={`pressable relative z-10 min-h-[44px] rounded-[9px] text-sm font-bold transition-colors duration-150 ${
                   activeView === 'summary'
-                    ? 'bg-[var(--bg-surface)] text-[var(--fg-primary)] shadow-[0_1px_2px_rgba(20,20,22,0.08)] ring-1 ring-black/[0.04] dark:ring-white/[0.08]'
+                    ? 'text-[var(--fg-primary)]'
                     : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
                 }`}
               >
@@ -862,9 +870,9 @@ export function GroupPage({ demoMode = false }: GroupPageProps) {
                 role="tab"
                 aria-selected={activeView === 'expenses'}
                 onClick={() => setActiveView('expenses')}
-                className={`pressable flex min-h-[44px] items-center justify-center gap-1.5 rounded-[9px] text-sm font-bold transition-colors ${
+                className={`pressable relative z-10 flex min-h-[44px] items-center justify-center gap-1.5 rounded-[9px] text-sm font-bold transition-colors duration-150 ${
                   activeView === 'expenses'
-                    ? 'bg-[var(--bg-surface)] text-[var(--fg-primary)] shadow-[0_1px_2px_rgba(20,20,22,0.08)] ring-1 ring-black/[0.04] dark:ring-white/[0.08]'
+                    ? 'text-[var(--fg-primary)]'
                     : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
                 }`}
               >
@@ -950,7 +958,7 @@ export function GroupPage({ demoMode = false }: GroupPageProps) {
                   : 'lg:top-[84px]'
               } ${
                 activeView === 'summary'
-                  ? 'animate-view-in lg:sticky'
+                  ? 'animate-view-from-left lg:animate-none lg:sticky'
                   : 'hidden lg:sticky lg:block'
               }`}
             >
@@ -968,7 +976,7 @@ export function GroupPage({ demoMode = false }: GroupPageProps) {
             <div
               className={
                 activeView === 'expenses'
-                  ? 'animate-view-in min-w-0'
+                  ? 'animate-view-from-right lg:animate-none min-w-0'
                   : 'hidden min-w-0 lg:block'
               }
             >

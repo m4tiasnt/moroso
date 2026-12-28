@@ -289,6 +289,28 @@
   }
 }
 
+@keyframes view-in-from-right {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes view-in-from-left {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
 @keyframes toast-in {
   from {
     opacity: 0;
@@ -324,6 +346,19 @@
 
 .animate-view-in {
   animation: view-in 180ms var(--ease-out) both;
+}
+
+.animate-view-from-right {
+  animation: view-in-from-right 180ms var(--ease-out) both;
+}
+
+.animate-view-from-left {
+  animation: view-in-from-left 180ms var(--ease-out) both;
+}
+
+.segmented-indicator {
+  transition: transform 200ms var(--ease-out);
+  will-change: transform;
 }
 
 .animate-toast-in {
@@ -376,9 +411,14 @@
   .animate-sheet-in,
   .animate-dialog-in,
   .animate-view-in,
+  .animate-view-from-right,
+  .animate-view-from-left,
   .animate-toast-in {
     animation-name: sheet-backdrop-in;
     animation-duration: 140ms;
+  }
+  .segmented-indicator {
+    transition-duration: 1ms;
   }
   .animate-sheet-out {
     animation-name: sheet-backdrop-out;

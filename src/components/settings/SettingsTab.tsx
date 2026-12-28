@@ -996,17 +996,24 @@ export function SettingsTab({
       <div
         role="tablist"
         aria-label="Secciones de ajustes"
-        className="grid grid-cols-2 gap-1 rounded-full bg-[var(--bg-subtle)] p-1"
+        className="relative grid grid-cols-2 rounded-full bg-[var(--bg-subtle)] p-1"
       >
+        <span
+          aria-hidden="true"
+          className="segmented-indicator pointer-events-none absolute inset-y-1 left-1 w-[calc(50%-0.25rem)] rounded-full bg-[var(--bg-surface)] shadow-[0_1px_2px_rgba(20,20,22,0.08)] ring-1 ring-black/[0.04] dark:ring-white/[0.08]"
+          style={{
+            transform: section === 'trip' ? 'translateX(100%)' : 'translateX(0%)',
+          }}
+        />
         <button
           type="button"
           role="tab"
           aria-selected={section === 'profile'}
           onClick={() => setSection('profile')}
-          className={`pressable flex min-h-[44px] items-center justify-center gap-1.5 rounded-full text-xs font-bold transition-colors ${
+          className={`pressable relative z-10 flex min-h-[44px] items-center justify-center gap-1.5 rounded-full text-xs font-bold transition-colors duration-150 ${
             section === 'profile'
-              ? 'bg-[var(--bg-surface)] text-[var(--fg-primary)] shadow-sm'
-              : 'text-[var(--fg-secondary)]'
+              ? 'text-[var(--fg-primary)]'
+              : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
           }`}
         >
           <User className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -1017,10 +1024,10 @@ export function SettingsTab({
           role="tab"
           aria-selected={section === 'trip'}
           onClick={() => setSection('trip')}
-          className={`pressable flex min-h-[44px] items-center justify-center gap-1.5 rounded-full text-xs font-bold transition-colors ${
+          className={`pressable relative z-10 flex min-h-[44px] items-center justify-center gap-1.5 rounded-full text-xs font-bold transition-colors duration-150 ${
             section === 'trip'
-              ? 'bg-[var(--bg-surface)] text-[var(--fg-primary)] shadow-sm'
-              : 'text-[var(--fg-secondary)]'
+              ? 'text-[var(--fg-primary)]'
+              : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
           }`}
         >
           <Users className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -1030,7 +1037,7 @@ export function SettingsTab({
 
       {/* TAB 1: MI PERFIL (configuración personal) */}
       {section === 'profile' && (
-        <div key="profile" role="tabpanel" className="animate-view-in space-y-6">
+        <div key="profile" role="tabpanel" className="animate-view-from-left space-y-6">
           {/* Alias / CBU para cobrar */}
           {myParticipant && (
             <section className="space-y-2">
@@ -1317,7 +1324,7 @@ export function SettingsTab({
 
       {/* TAB 2: ESTE GRUPO (configuración compartida del grupo) */}
       {section === 'trip' && (
-        <div key="trip" role="tabpanel" className="animate-view-in space-y-6">
+        <div key="trip" role="tabpanel" className="animate-view-from-right space-y-6">
           {/* 1. Datos del grupo */}
           <section className="space-y-2">
             <h3 className={SECTION_HEADING_CLASS}>Datos del grupo</h3>

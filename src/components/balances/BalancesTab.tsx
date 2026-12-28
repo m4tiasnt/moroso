@@ -614,15 +614,23 @@ export function BalancesTab({
             <div
               role="group"
               aria-label="Alcance del resumen"
-              className="inline-flex shrink-0 items-center rounded-full bg-[var(--bg-subtle)] p-1"
+              className="relative inline-grid shrink-0 grid-cols-2 items-center rounded-full bg-[var(--bg-subtle)] p-1"
             >
+              <span
+                aria-hidden="true"
+                className="segmented-indicator pointer-events-none absolute inset-y-1 left-1 w-[calc(50%-0.25rem)] rounded-full bg-[var(--bg-surface)] shadow-[0_1px_2px_rgba(20,20,22,0.08)] ring-1 ring-black/[0.04] dark:ring-white/[0.08]"
+                style={{
+                  transform:
+                    effectiveScope === 'GROUP' ? 'translateX(100%)' : 'translateX(0%)',
+                }}
+              />
               <button
                 type="button"
                 onClick={() => setScope('MINE')}
                 aria-pressed={effectiveScope === 'MINE'}
-                className={`pressable min-h-[44px] rounded-full px-3.5 text-xs font-bold transition-colors ${
+                className={`pressable relative z-10 min-h-[44px] whitespace-nowrap rounded-full px-3.5 text-xs font-bold transition-colors duration-150 ${
                   effectiveScope === 'MINE'
-                    ? 'bg-[var(--bg-surface)] text-[var(--fg-primary)] shadow-[0_1px_2px_rgba(20,20,22,0.08)] ring-1 ring-black/[0.04] dark:ring-white/[0.08]'
+                    ? 'text-[var(--fg-primary)]'
                     : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
                 }`}
               >
@@ -632,9 +640,9 @@ export function BalancesTab({
                 type="button"
                 onClick={() => setScope('GROUP')}
                 aria-pressed={effectiveScope === 'GROUP'}
-                className={`pressable min-h-[44px] rounded-full px-3.5 text-xs font-bold transition-colors ${
+                className={`pressable relative z-10 min-h-[44px] whitespace-nowrap rounded-full px-3.5 text-xs font-bold transition-colors duration-150 ${
                   effectiveScope === 'GROUP'
-                    ? 'bg-[var(--bg-surface)] text-[var(--fg-primary)] shadow-[0_1px_2px_rgba(20,20,22,0.08)] ring-1 ring-black/[0.04] dark:ring-white/[0.08]'
+                    ? 'text-[var(--fg-primary)]'
                     : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'
                 }`}
               >
@@ -1034,7 +1042,12 @@ export function BalancesTab({
       {/* Selector superior limpio: Lo mío | Del grupo + controles de vista */}
       {renderTopHeader()}
 
-      <div key={effectiveScope} className="animate-view-in space-y-5">
+      <div
+        key={effectiveScope}
+        className={`${
+          effectiveScope === 'MINE' ? 'animate-view-from-left' : 'animate-view-from-right'
+        } space-y-5`}
+      >
         {/* Dashboard unificado */}
         {effectiveScope === 'MINE'
           ? renderMineDashboard(visibleBuckets)
