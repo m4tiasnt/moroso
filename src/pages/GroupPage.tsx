@@ -8,6 +8,7 @@ import {
   FolderOpen,
   Link2,
   Plus,
+  RefreshCw,
   Settings,
   WifiOff,
 } from 'lucide-react';
@@ -17,9 +18,10 @@ import { MovementDetailSheet } from '../components/expenses/MovementDetailSheet'
 import { IdentityPicker } from '../components/group/IdentityPicker';
 import type { TransferPrefill } from '../components/movements/MovementSheet';
 import { BottomSheet } from '../components/ui/BottomSheet';
+import { Collapsible } from '../components/ui/Collapsible';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { GroupIconBadge, ParticipantAvatar } from '../components/ui/ParticipantAvatar';
-import { Toast } from '../components/ui/Toast';
+import { Toast, type ToastAction } from '../components/ui/Toast';
 import {
   createInitialDemoState,
   createSandboxSeedState,
@@ -36,7 +38,8 @@ const SettingsTab = lazy(() =>
 );
 import { useGroup } from '../hooks/useGroup';
 import { useLocalPreferences } from '../hooks/useLocalPreferences';
-import { buildGroupShareUrl, copyTextToClipboard } from '../lib/format';
+import { reconnectFirestore } from '../lib/firebase';
+import { buildGroupShareUrl, copyTextToClipboard, getTodayLocalDate } from '../lib/format';
 import type {
   AuditLog,
   Category,
@@ -84,22 +87,43 @@ export function GroupPage({ demoMode = false }: GroupPageProps) {
   } = useLocalPreferences();
 
   const [activeView, setActiveView] = useState<GroupView>('summary');
+  const [expensesParticipantFilterRequest, setExpensesParticipantFilterRequest] = useState<{
+    participantId: string;
+    nonce: number;
+  } | null>(null);
   const [groupSwitcherOpen, setGroupSwitcherOpen] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [detailMovement, setDetailMovement] = useState<Movement | null>(null);
   const [editingMovement, setEditingMovement] = useState<Movement | null>(null);
   const [transferPrefill, setTransferPrefill] = useState<TransferPrefill | null>(null);
   const [linkCopied, setLinkCopied] = useState(false);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ message: string; action?: ToastAction } | null>(null);
   const [seedingSandbox, setSeedingSandbox] = useState(false);
   const [sandboxResetPromptOpen, setSandboxResetPromptOpen] = useState(false);
   const [resettingSandboxFromUrl, setResettingSandboxFromUrl] = useState(false);
+  const [showSkeleton, setShowSkeleton] = useState(false);
+  const [showSyncingBanner, setShowSyncingBanner] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
+  const [highlightedMovementIds, setHighlightedMovementIds] = useState<Set<string>>(
+    () => new Set()
+  );
 
   const sandboxSeedAttemptedRef = useRef(false);
   const toastTimerRef = useRef<number | null>(null);
   const copiedTimerRef = useRef<number | null>(null);
+  const navTimerRef = useRef<number | null>(null);
+  const highlightTimersRef = useRef<Map<string, number>>(new Map());
+  const prevActiveViewRef = useRef<GroupView>(activeView);
 
   useEffect(() => {
+    if (prevActiveViewRef.current !== activeView) {
+      prevActiveViewRef.current = activeView;
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  }, [activeView]);
+
+  useEffect(() => {
+    const highlightTimers = highlightTimersRef.current;
     return () => {
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
@@ -107,18 +131,89 @@ export function GroupPage({ demoMode = false }: GroupPageProps) {
       if (copiedTimerRef.current !== null) {
         window.clearTimeout(copiedTimerRef.current);
       }
+      if (navTimerRef.current !== null) {
+        window.clearTimeout(navTimerRef.current);
+      }
+      for (const timer of highlightTimers.values()) {
+        window.clearTimeout(timer);
+      }
+      highlightTimers.clear();
     };
   }, []);
 
-  const showToast = useCallback((message: string) => {
-    setToastMessage(message);
+  const highlightMovements = useCallback((ids: string[], delayMs = 0) => {
+    if (ids.length === 0) return;
+
+    for (const id of ids) {
+      const existing = highlightTimersRef.current.get(id);
+      if (existing !== undefined) {
+        window.clearTimeout(existing);
+      }
+    }
+
+    if (delayMs > 0) {
+      for (const id of ids) {
+        const delayTimer = window.setTimeout(() => {
+          setHighlightedMovementIds((prev) => {
+            const next = new Set(prev);
+            next.add(id);
+            return next;
+          });
+          const removeTimer = window.setTimeout(() => {
+            highlightTimersRef.current.delete(id);
+            setHighlightedMovementIds((prev) => {
+              if (!prev.has(id)) return prev;
+              const next = new Set(prev);
+              next.delete(id);
+              return next;
+            });
+          }, 1600);
+          highlightTimersRef.current.set(id, removeTimer);
+        }, delayMs);
+        highlightTimersRef.current.set(id, delayTimer);
+      }
+      return;
+    }
+
+    setHighlightedMovementIds((prev) => {
+      const next = new Set(prev);
+      for (const id of ids) next.add(id);
+      return next;
+    });
+    for (const id of ids) {
+      const timer = window.setTimeout(() => {
+        highlightTimersRef.current.delete(id);
+        setHighlightedMovementIds((prev) => {
+          if (!prev.has(id)) return prev;
+          const next = new Set(prev);
+          next.delete(id);
+          return next;
+        });
+      }, 1600);
+      highlightTimersRef.current.set(id, timer);
+    }
+  }, []);
+
+  const dismissToast = useCallback(() => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setToast(null);
+  }, []);
+
+  const showToast = useCallback((message: string, action?: ToastAction) => {
+    setToast({ message, action });
     if (toastTimerRef.current !== null) {
       window.clearTimeout(toastTimerRef.current);
     }
-    toastTimerRef.current = window.setTimeout(() => {
-      setToastMessage(null);
-      toastTimerRef.current = null;
-    }, 2200);
+    toastTimerRef.current = window.setTimeout(
+      () => {
+        setToast(null);
+        toastTimerRef.current = null;
+      },
+      action ? 3500 : 2200
+    );
   }, []);
 
   // Fuente unificada (live Firestore vs demo local)
@@ -130,6 +225,44 @@ export function GroupPage({ demoMode = false }: GroupPageProps) {
   const isOnline = demoMode ? true : live.isOnline;
   const hasPendingWrites = demoMode ? false : live.hasPendingWrites;
   const effectiveMyParticipantId = demoMode ? demoState.myParticipantId : live.myParticipantId;
+
+  useEffect(() => {
+    if (demoMode || !isOnline || !hasPendingWrites) {
+      setShowSyncingBanner(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setShowSyncingBanner(true);
+    }, 1500);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [demoMode, isOnline, hasPendingWrites]);
+
+  const handleReconnectFirestore = useCallback(async () => {
+    if (reconnecting) return;
+    setReconnecting(true);
+    try {
+      await reconnectFirestore();
+    } catch {
+      showToast('No se pudo reconectar');
+    } finally {
+      setReconnecting(false);
+    }
+  }, [reconnecting, showToast]);
+
+  useEffect(() => {
+    if (!loading) {
+      setShowSkeleton(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setShowSkeleton(true);
+    }, 180);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [loading]);
 
   // Auto-inicializa la sala de pruebas en Firestore la primera vez que se visita
   useEffect(() => {
@@ -177,15 +310,17 @@ export function GroupPage({ demoMode = false }: GroupPageProps) {
     return group.participants.find((p) => p.id === effectiveMyParticipantId) ?? null;
   }, [group, effectiveMyParticipantId]);
 
-  // Aviso discreto en tiempo real cuando otra persona del grupo carga un movimiento nuevo
+  // Aviso discreto en tiempo real cuando llega un movimiento nuevo desde otra persona u otro dispositivo
   const seenMovementIdsRef = useRef<Set<string> | null>(null);
   const seenGroupIdRef = useRef<string | null>(null);
+  const localCreatedIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     const currentGroupKey = group?.id ?? null;
     if (seenGroupIdRef.current !== currentGroupKey) {
       seenGroupIdRef.current = currentGroupKey;
       seenMovementIdsRef.current = null;
+      localCreatedIdsRef.current.clear();
     }
 
     if (loading || !group) return;
@@ -203,10 +338,14 @@ export function GroupPage({ demoMode = false }: GroupPageProps) {
       (m) =>
         m.deletedAt == null &&
         !seenMovementIdsRef.current!.has(m.id) &&
-        m.createdBy !== effectiveMyParticipantId
+        !localCreatedIdsRef.current.has(m.id)
     );
 
     seenMovementIdsRef.current = activeIds;
+
+    if (newlyAdded.length > 0) {
+      highlightMovements(newlyAdded.map((m) => m.id));
+    }
 
     if (newlyAdded.length === 1) {
       const m = newlyAdded[0]!;
@@ -216,11 +355,11 @@ export function GroupPage({ demoMode = false }: GroupPageProps) {
           : m.type === 'INCOME'
             ? `Nuevo ingreso: ${m.title}`
             : `Nuevo gasto: ${m.title}`;
-      showToast(label);
+      showToast(label, { label: 'Ver', onClick: () => setDetailMovement(m) });
     } else if (newlyAdded.length > 1) {
       showToast(`${newlyAdded.length} nuevos movimientos`);
     }
-  }, [loading, group, movements, effectiveMyParticipantId, showToast]);
+  }, [loading, group, movements, showToast, highlightMovements]);
 
   const lastPaymentMethodId = demoMode
     ? demoLastPmId
@@ -401,7 +540,13 @@ export function GroupPage({ demoMode = false }: GroupPageProps) {
 
   const handleCreateMovement = useCallback(
     async (input: CreateMovementInput, receipt?: Parameters<typeof live.createMovement>[1]): Promise<Movement> => {
-      if (!demoMode) return live.createMovement(input, receipt);
+      const highlightDelayMs = sheetOpen ? 240 : 0;
+      if (!demoMode) {
+        const created = await live.createMovement(input, receipt);
+        localCreatedIdsRef.current.add(created.id);
+        highlightMovements([created.id], highlightDelayMs);
+        return created;
+      }
       const now = new Date().toISOString();
       const rate =
         input.originalCurrency === demoState.group.baseCurrency
@@ -420,10 +565,12 @@ export function GroupPage({ demoMode = false }: GroupPageProps) {
         deletedAt: null,
         deletedBy: null,
       } as unknown as Movement;
+      localCreatedIdsRef.current.add(created.id);
       setDemoState((prev) => ({
         ...prev,
         movements: [created, ...prev.movements],
       }));
+      highlightMovements([created.id], highlightDelayMs);
       return created;
     },
     [
@@ -432,6 +579,8 @@ export function GroupPage({ demoMode = false }: GroupPageProps) {
       effectiveMyParticipantId,
       demoState.group.baseCurrency,
       demoState.group.exchangeRates,
+      highlightMovements,
+      sheetOpen,
     ]
   );
 
@@ -537,6 +686,55 @@ export function GroupPage({ demoMode = false }: GroupPageProps) {
     setSheetOpen(true);
   }, []);
 
+  const handleQuickSettleTransfer = useCallback(
+    async (transfer: SuggestedTransfer): Promise<void> => {
+      if (!group) return;
+      const fromName =
+        group.participants.find((p) => p.id === transfer.fromParticipantId)?.name ??
+        'Participante';
+      const toName =
+        group.participants.find((p) => p.id === transfer.toParticipantId)?.name ??
+        'Participante';
+      const rawRate =
+        transfer.currency === group.baseCurrency
+          ? 1
+          : (group.exchangeRates[transfer.currency] ?? 1);
+      const exchangeRate = Number.isFinite(rawRate) && rawRate > 0 ? rawRate : 1;
+
+      const input: CreateMovementInput = {
+        type: 'TRANSFER',
+        title: `Pago de ${fromName} a ${toName}`,
+        date: getTodayLocalDate(),
+        originalAmountMinor: transfer.amountMinor,
+        originalCurrency: transfer.currency,
+        exchangeRate,
+        notes: '',
+        fromParticipantId: transfer.fromParticipantId,
+        toParticipantId: transfer.toParticipantId,
+        allocation: transfer.liquidityTier === 'GLOBAL' ? 'AUTO' : transfer.liquidityTier,
+      };
+      const created = await handleCreateMovement(input);
+      showToast('Pago registrado', {
+        label: 'Ver',
+        onClick: () => setDetailMovement(created),
+      });
+    },
+    [group, handleCreateMovement, showToast]
+  );
+
+  const handleOpenExpenses = useCallback(
+    (options?: { filterByMe?: boolean }) => {
+      if (options?.filterByMe && myParticipant) {
+        setExpensesParticipantFilterRequest((prev) => ({
+          participantId: myParticipant.id,
+          nonce: (prev?.nonce ?? 0) + 1,
+        }));
+      }
+      setActiveView('expenses');
+    },
+    [myParticipant]
+  );
+
   const handleCloseSheet = useCallback(() => {
     setSheetOpen(false);
     setEditingMovement(null);
@@ -593,10 +791,26 @@ export function GroupPage({ demoMode = false }: GroupPageProps) {
     handleQuickAdd,
   ]);
 
+  // Onboarding de identidad: apenas carga el doc del grupo no hace falta esperar los movimientos
+  if (group && !myParticipant && !seedingSandbox) {
+    return (
+      <IdentityPicker
+        group={group}
+        onSelect={handleSelectIdentity}
+        onAddParticipant={handleAddParticipant}
+        onSaveAlias={handleSaveOnboardingAlias}
+      />
+    );
+  }
+
   // Estado de carga
   if (loading) {
+    if (!showSkeleton) {
+      return <div className="min-h-[100dvh] bg-[var(--bg-canvas)]" />;
+    }
+
     return (
-      <div className="flex h-dvh flex-col overflow-hidden bg-[var(--bg-canvas)]">
+      <div className="animate-view-in flex h-dvh flex-col overflow-hidden bg-[var(--bg-canvas)]">
         <div className="shrink-0 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2">
           <div className="mx-auto max-w-2xl px-3 lg:max-w-6xl lg:px-6">
             <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 shadow-[0_4px_16px_-4px_rgba(20,20,22,0.07),0_1px_2px_rgba(20,20,22,0.04)] backdrop-blur-md">
@@ -739,15 +953,20 @@ export function GroupPage({ demoMode = false }: GroupPageProps) {
 
   const activeMovementsCount = movements.filter((m) => m.deletedAt == null).length;
   const activeParticipantsCount = group.participants.filter((p) => p.active).length;
+  const showStatusBanner = demoMode || !isOnline || showSyncingBanner;
 
   return (
     /* Scroll nativo de ventana: header flotante con degradado superior para que el contenido se funda antes de pasar detrás */
     <div className="min-h-dvh bg-[var(--bg-canvas)] text-[var(--fg-primary)]">
       {/* Header tarjeta flotante redondeada con máscara degradada superior */}
       <div className="sticky top-0 z-20 bg-gradient-to-b from-[var(--bg-canvas)] via-[var(--bg-canvas)]/95 to-transparent pt-[max(0.5rem,env(safe-area-inset-top))] pb-2">
-        <div className="mx-auto max-w-2xl px-3 lg:max-w-6xl lg:px-6">
+        <div
+          className={`mx-auto px-4 ${
+            activeView !== 'settings' ? 'max-w-2xl lg:max-w-6xl lg:px-6' : 'max-w-2xl'
+          }`}
+        >
           <header className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 text-[var(--fg-primary)] shadow-[0_4px_16px_-4px_rgba(20,20,22,0.07),0_1px_2px_rgba(20,20,22,0.04)] backdrop-blur-md dark:shadow-[0_8px_24px_rgba(0,0,0,0.45)]">
-            <div className="flex min-h-[58px] items-center gap-2 px-3 py-1.5">
+            <div className="flex min-h-[58px] items-center justify-between gap-2 px-3 py-1.5">
           {activeView === 'settings' ? (
             <>
               <button
@@ -769,26 +988,32 @@ export function GroupPage({ demoMode = false }: GroupPageProps) {
             </>
           ) : (
             <>
-              <button
-                type="button"
-                onClick={() => setGroupSwitcherOpen(true)}
-                className="pressable hover-surface flex min-h-[44px] min-w-0 flex-1 items-center gap-2.5 rounded-2xl px-1.5 py-1 text-left"
-                aria-label="Cambiar de grupo"
-              >
-                <GroupIconBadge name={group.name} id={group.id} icon={group.icon} size="sm" />
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1">
-                    <h1 className="truncate text-[16px] font-extrabold leading-tight tracking-[-0.02em] text-[var(--fg-primary)]">
-                      {group.name}
-                    </h1>
-                    <ChevronDown className="h-4 w-4 shrink-0 text-[var(--fg-muted)]" />
+              <div className="flex min-w-0 items-center">
+                <button
+                  type="button"
+                  onClick={() => setGroupSwitcherOpen(true)}
+                  className="pressable hover-surface flex min-h-[44px] w-fit max-w-full min-w-0 items-center gap-2.5 rounded-2xl px-1.5 py-1 text-left"
+                  aria-label="Cambiar de grupo"
+                >
+                  <GroupIconBadge name={group.name} id={group.id} icon={group.icon} size="sm" />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1">
+                      <h1 className="truncate text-[16px] font-extrabold leading-tight tracking-[-0.02em] text-[var(--fg-primary)]">
+                        {group.name}
+                      </h1>
+                      <ChevronDown
+                        className={`h-4 w-4 shrink-0 text-[var(--fg-muted)] transition-transform duration-200 ${
+                          groupSwitcherOpen ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </div>
+                    <p className="mt-0.5 truncate text-[11px] font-semibold text-[var(--fg-secondary)]">
+                      {activeParticipantsCount}{' '}
+                      {activeParticipantsCount === 1 ? 'persona' : 'personas'} · {group.baseCurrency}
+                    </p>
                   </div>
-                  <p className="mt-0.5 truncate text-[11px] font-semibold text-[var(--fg-secondary)]">
-                    {activeParticipantsCount}{' '}
-                    {activeParticipantsCount === 1 ? 'persona' : 'personas'} · {group.baseCurrency}
-                  </p>
-                </div>
-              </button>
+                </button>
+              </div>
 
               <div className="flex shrink-0 items-center gap-1.5">
                 {!demoMode && (
@@ -894,7 +1119,7 @@ export function GroupPage({ demoMode = false }: GroupPageProps) {
         )}
 
         {/* Indicador discreto de modo demo o conexión */}
-        {(demoMode || !isOnline || hasPendingWrites) && (
+        <Collapsible open={showStatusBanner}>
           <div className="flex justify-center px-3 pb-2.5">
             {demoMode ? (
               <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--bg-subtle)] px-3 py-0.5 text-[11px] font-semibold text-[var(--fg-secondary)]">
@@ -906,12 +1131,23 @@ export function GroupPage({ demoMode = false }: GroupPageProps) {
                 Sin conexión · guardado local
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--bg-subtle)] px-3 py-0.5 text-[11px] font-semibold text-[var(--fg-secondary)]">
-                Sincronizando…
-              </span>
+              <button
+                type="button"
+                onClick={() => void handleReconnectFirestore()}
+                disabled={reconnecting}
+                className="pressable hover-surface inline-flex items-center gap-1.5 rounded-full bg-[var(--bg-subtle)] px-3 py-1 text-[11px] font-semibold text-[var(--fg-secondary)] transition-colors disabled:opacity-60"
+              >
+                <RefreshCw
+                  className={`h-3 w-3 ${reconnecting ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+                <span>
+                  {reconnecting ? 'Reconectando…' : 'Sincronizando… · Reintentar'}
+                </span>
+              </button>
             )}
           </div>
-        )}
+        </Collapsible>
           </header>
         </div>
       </div>
@@ -952,10 +1188,10 @@ export function GroupPage({ demoMode = false }: GroupPageProps) {
             className="animate-view-in lg:grid lg:grid-cols-[minmax(360px,420px)_1fr] lg:items-start lg:gap-6"
           >
             <div
-              className={`${
-                demoMode || !isOnline || hasPendingWrites
-                  ? 'lg:top-[112px]'
-                  : 'lg:top-[84px]'
+              className={`no-scrollbar scroll-fade-bottom lg:overflow-y-auto lg:pb-8 ${
+                showStatusBanner
+                  ? 'lg:top-[112px] lg:max-h-[calc(100dvh-7rem)]'
+                  : 'lg:top-[84px] lg:max-h-[calc(100dvh-5.25rem)]'
               } ${
                 activeView === 'summary'
                   ? 'animate-view-from-left lg:animate-none lg:sticky'
@@ -966,8 +1202,10 @@ export function GroupPage({ demoMode = false }: GroupPageProps) {
                 group={group}
                 movements={movements}
                 myParticipantId={myParticipant.id}
+                highlightedMovementIds={highlightedMovementIds}
                 onMarkAsPaid={handleMarkAsPaid}
-                onOpenExpenses={() => setActiveView('expenses')}
+                onQuickSettleTransfer={handleQuickSettleTransfer}
+                onOpenExpenses={handleOpenExpenses}
                 onSelectMovement={setDetailMovement}
                 onToast={showToast}
               />
@@ -984,6 +1222,8 @@ export function GroupPage({ demoMode = false }: GroupPageProps) {
                 group={group}
                 movements={movements}
                 myParticipantId={myParticipant.id}
+                highlightedMovementIds={highlightedMovementIds}
+                requestedParticipantFilter={expensesParticipantFilterRequest}
                 onSelectMovement={setDetailMovement}
                 onQuickAdd={handleQuickAdd}
               />
@@ -994,14 +1234,16 @@ export function GroupPage({ demoMode = false }: GroupPageProps) {
 
       {/* Pill flotante compacta centrada (oculta en desktop lg: donde vive en el header) */}
       {activeView !== 'settings' && (
-        <button
-          type="button"
-          onClick={handleQuickAdd}
-          className="pressable fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-1/2 z-20 flex min-h-[48px] -translate-x-1/2 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-[var(--brand-accent)] px-6 text-sm font-bold tracking-[-0.01em] text-[var(--brand-accent-fg)] shadow-[0_10px_24px_-4px_rgba(20,20,22,0.35),0_2px_6px_rgba(20,20,22,0.18)] hover:bg-[var(--brand-accent-hover)] dark:shadow-[0_10px_28px_rgba(0,0,0,0.6)] lg:hidden"
-        >
-          <Plus className="h-[18px] w-[18px] stroke-[2.5]" />
-          Agregar gasto
-        </button>
+        <div className="pointer-events-none fixed inset-x-0 bottom-[calc(1.25rem+env(safe-area-inset-bottom))] z-20 flex justify-center lg:hidden">
+          <button
+            type="button"
+            onClick={handleQuickAdd}
+            className="pressable pointer-events-auto flex min-h-[54px] items-center justify-center gap-2 whitespace-nowrap rounded-full bg-[var(--brand-accent)] px-7 text-[15px] font-bold tracking-[-0.01em] text-[var(--brand-accent-fg)] shadow-[0_6px_18px_-2px_rgba(20,20,22,0.28),0_2px_6px_rgba(20,20,22,0.14)] hover:bg-[var(--brand-accent-hover)] dark:shadow-[0_8px_22px_-2px_rgba(0,0,0,0.55)]"
+          >
+            <Plus className="h-5 w-5 stroke-[2.5]" />
+            Agregar gasto
+          </button>
+        </div>
       )}
 
       {/* Sheet secundario para cambiar o crear grupo */}
@@ -1023,8 +1265,15 @@ export function GroupPage({ demoMode = false }: GroupPageProps) {
                       onClick={() => {
                         setGroupSwitcherOpen(false);
                         if (!isCurrent) {
-                          setActiveView('summary');
-                          navigate(`/g/${item.id}`);
+                          if (navTimerRef.current !== null) {
+                            window.clearTimeout(navTimerRef.current);
+                          }
+                          navTimerRef.current = window.setTimeout(() => {
+                            navTimerRef.current = null;
+                            setExpensesParticipantFilterRequest(null);
+                            setActiveView('summary');
+                            navigate(`/g/${item.id}`);
+                          }, 150);
                         }
                       }}
                       className={`pressable hover-surface flex min-h-[54px] w-full items-center gap-3 rounded-2xl border px-3.5 py-2.5 text-left ${
@@ -1054,7 +1303,13 @@ export function GroupPage({ demoMode = false }: GroupPageProps) {
             type="button"
             onClick={() => {
               setGroupSwitcherOpen(false);
-              navigate('/?choose=1');
+              if (navTimerRef.current !== null) {
+                window.clearTimeout(navTimerRef.current);
+              }
+              navTimerRef.current = window.setTimeout(() => {
+                navTimerRef.current = null;
+                navigate('/?choose=1');
+              }, 150);
             }}
             className="pressable hover-surface flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 text-sm font-bold text-[var(--fg-primary)]"
           >
@@ -1090,6 +1345,7 @@ export function GroupPage({ demoMode = false }: GroupPageProps) {
           onUpdateMovement={handleUpdateMovement}
           onPaymentMethodUsed={handlePaymentMethodUsed}
           onToast={showToast}
+          onViewMovement={setDetailMovement}
         />
       </Suspense>
 
@@ -1118,7 +1374,11 @@ export function GroupPage({ demoMode = false }: GroupPageProps) {
         />
       )}
 
-      <Toast message={toastMessage} />
+      <Toast
+        message={toast?.message ?? null}
+        action={toast?.action ?? null}
+        onDismiss={dismissToast}
+      />
     </div>
   );
 }

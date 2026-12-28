@@ -1,6 +1,8 @@
 import { getApp, getApps, initializeApp, type FirebaseApp, type FirebaseOptions } from 'firebase/app';
 import { getAuth, signInAnonymously, type Auth } from 'firebase/auth';
 import {
+  disableNetwork,
+  enableNetwork,
   getFirestore,
   initializeFirestore,
   persistentLocalCache,
@@ -60,6 +62,31 @@ export const auth: Auth | null = authInstance;
 export const db: Firestore | null = dbInstance;
 
 let pendingAuthPromise: Promise<string> | null = null;
+let pendingReconnectPromise: Promise<void> | null = null;
+
+/**
+ * Fuerza la reconexión del canal de red de Firestore.
+ * Deduplica llamadas concurrentes con una promesa en vuelo.
+ */
+export async function reconnectFirestore(): Promise<void> {
+  if (!db) return;
+
+  if (pendingReconnectPromise) {
+    return pendingReconnectPromise;
+  }
+
+  const firestore = db;
+  pendingReconnectPromise = (async () => {
+    try {
+      await disableNetwork(firestore);
+      await enableNetwork(firestore);
+    } finally {
+      pendingReconnectPromise = null;
+    }
+  })();
+
+  return pendingReconnectPromise;
+}
 
 export function requireFirestore(): Firestore {
   if (!isFirebaseConfigured || !db) {
@@ -108,4 +135,11 @@ export async function ensureAnonymousAuth(): Promise<string> {
   })();
 
   return pendingAuthPromise;
+}
+
+// Pre-calienta la sesión anónima en paralelo con el arranque de React y el router
+if (typeof window !== 'undefined' && isFirebaseConfigured) {
+  void ensureAnonymousAuth().catch(() => {
+    // useGroup reintentará y manejará cualquier error de red al abrir un grupo
+  });
 }

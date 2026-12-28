@@ -1,21 +1,20 @@
 let lockCount = 0;
-let savedScrollY = 0;
 
-interface SavedBodyStyles {
-  position: string;
-  top: string;
-  left: string;
-  right: string;
-  overflow: string;
-  paddingRight: string;
+interface SavedScrollStyles {
+  htmlOverflow: string;
+  htmlOverscrollBehavior: string;
+  bodyOverflow: string;
+  bodyOverscrollBehavior: string;
+  bodyPaddingRight: string;
 }
 
-let previousStyles: SavedBodyStyles | null = null;
+let previousStyles: SavedScrollStyles | null = null;
 
 /**
- * Bloquea el scroll del documento de forma segura para iOS Safari / PWA standalone.
+ * Bloquea el scroll del documento sin usar `body { position: fixed; top: -scrollY }`,
+ * que en iOS/mobile y al scrollear abajo desalinea hit-testing (botón X de modals)
+ * y deja bandas de fondo visibles debajo del viewport.
  * Usa conteo de referencias para soportar overlays anidados (p. ej. ConfirmDialog sobre BottomSheet).
- * Devuelve una función de limpieza idempotente.
  */
 export function acquireScrollLock(): () => void {
   if (typeof document === 'undefined' || typeof window === 'undefined') {
@@ -23,24 +22,23 @@ export function acquireScrollLock(): () => void {
   }
 
   if (lockCount === 0) {
+    const html = document.documentElement;
     const body = document.body;
-    savedScrollY = window.scrollY || window.pageYOffset || 0;
+
     previousStyles = {
-      position: body.style.position,
-      top: body.style.top,
-      left: body.style.left,
-      right: body.style.right,
-      overflow: body.style.overflow,
-      paddingRight: body.style.paddingRight,
+      htmlOverflow: html.style.overflow,
+      htmlOverscrollBehavior: html.style.overscrollBehavior,
+      bodyOverflow: body.style.overflow,
+      bodyOverscrollBehavior: body.style.overscrollBehavior,
+      bodyPaddingRight: body.style.paddingRight,
     };
 
-    const scrollbarWidth = window.innerWidth - document.documentElement.clientWidth;
+    const scrollbarWidth = window.innerWidth - html.clientWidth;
 
-    body.style.position = 'fixed';
-    body.style.top = `-${savedScrollY}px`;
-    body.style.left = '0';
-    body.style.right = '0';
+    html.style.overflow = 'hidden';
+    html.style.overscrollBehavior = 'none';
     body.style.overflow = 'hidden';
+    body.style.overscrollBehavior = 'none';
     if (scrollbarWidth > 0) {
       body.style.paddingRight = `${scrollbarWidth}px`;
     }
@@ -55,15 +53,14 @@ export function acquireScrollLock(): () => void {
 
     lockCount = Math.max(0, lockCount - 1);
     if (lockCount === 0 && previousStyles) {
+      const html = document.documentElement;
       const body = document.body;
-      body.style.position = previousStyles.position;
-      body.style.top = previousStyles.top;
-      body.style.left = previousStyles.left;
-      body.style.right = previousStyles.right;
-      body.style.overflow = previousStyles.overflow;
-      body.style.paddingRight = previousStyles.paddingRight;
+      html.style.overflow = previousStyles.htmlOverflow;
+      html.style.overscrollBehavior = previousStyles.htmlOverscrollBehavior;
+      body.style.overflow = previousStyles.bodyOverflow;
+      body.style.overscrollBehavior = previousStyles.bodyOverscrollBehavior;
+      body.style.paddingRight = previousStyles.bodyPaddingRight;
       previousStyles = null;
-      window.scrollTo(0, savedScrollY);
     }
   };
 }

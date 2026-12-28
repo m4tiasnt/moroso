@@ -1254,7 +1254,7 @@ export function SettingsTab({
                 type="button"
                 onClick={() => setPersonalCardsOpen((prev) => !prev)}
                 aria-expanded={personalCardsOpen}
-                className="pressable hover-surface flex min-h-[52px] w-full items-center justify-between gap-3 px-4 py-3 text-left"
+                className="hover-surface flex min-h-[52px] w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors duration-150 active:bg-[var(--bg-subtle)]"
               >
                 <div className="flex min-w-0 items-center gap-2.5">
                   <CreditCard
@@ -1607,7 +1607,7 @@ export function SettingsTab({
                 type="button"
                 onClick={() => setAdvancedOpen((prev) => !prev)}
                 aria-expanded={advancedOpen}
-                className="pressable hover-surface flex min-h-[52px] w-full items-center justify-between gap-3 px-4 py-3 text-left"
+                className="hover-surface flex min-h-[52px] w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors duration-150 active:bg-[var(--bg-subtle)]"
               >
                 <div className="min-w-0">
                   <p className="text-sm font-semibold text-[var(--fg-primary)]">
@@ -2073,18 +2073,24 @@ export function SettingsTab({
               >
                 Nueva moneda base
               </label>
-              <select
-                id="new-base-currency"
-                value={newBaseCurrency}
-                onChange={(e) => prepareBaseCurrencyChange(e.target.value)}
-                className={`${INPUT_CLASS} mt-1 w-full font-bold`}
-              >
-                {baseCurrencyOptions.map((code) => (
-                  <option key={code} value={code}>
-                    {code}
-                  </option>
-                ))}
-              </select>
+              <div className="relative mt-1">
+                <select
+                  id="new-base-currency"
+                  value={newBaseCurrency}
+                  onChange={(e) => prepareBaseCurrencyChange(e.target.value)}
+                  className="min-h-[44px] w-full appearance-none rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 pr-9 text-base sm:text-sm font-bold text-[var(--fg-primary)] transition-colors focus:outline-none focus-visible:border-[var(--fg-primary)] focus-visible:ring-2 focus-visible:ring-[var(--fg-primary)]/15"
+                >
+                  {baseCurrencyOptions.map((code) => (
+                    <option key={code} value={code}>
+                      {code}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown
+                  className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--fg-muted)]"
+                  aria-hidden="true"
+                />
+              </div>
             </div>
 
             {currenciesNeededForBaseChange.length > 0 && (

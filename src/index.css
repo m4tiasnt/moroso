@@ -70,6 +70,7 @@
   --action-bg: #141416;
   --action-bg-hover: #27272B;
   --action-fg: #FFFFFF;
+  --highlight-new-bg: rgba(20, 20, 22, 0.09);
 
   /* Row action buttons: Pagar = sólido oscuro; Recibido = blanco limpio con borde gris */
   --pay-btn-bg: #141416;
@@ -135,6 +136,7 @@
   --action-bg: #F5F4F0;
   --action-bg-hover: #E5E3DC;
   --action-fg: #111113;
+  --highlight-new-bg: rgba(245, 244, 240, 0.11);
 
   /* Row action buttons en oscuro */
   --pay-btn-bg: #F5F4F0;
@@ -176,12 +178,15 @@
   }
 
   button:focus-visible,
-  a:focus-visible,
+  a:focus-visible {
+    outline: 2px solid var(--border-strong);
+    outline-offset: 2px;
+  }
+
   input:focus-visible,
   select:focus-visible,
   textarea:focus-visible {
-    outline: 2px solid var(--cobalt-accent);
-    outline-offset: 2px;
+    outline: none;
   }
 }
 
@@ -193,10 +198,8 @@
   transition-timing-function: var(--ease-out);
 }
 
-@media (hover: hover) and (pointer: fine) {
-  .pressable:active:not(:disabled) {
-    transform: scale(0.975);
-  }
+.pressable:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 /* Prevent sticky hover on touch devices */
@@ -281,7 +284,7 @@
 @keyframes view-in {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(8px);
   }
   to {
     opacity: 1;
@@ -292,7 +295,7 @@
 @keyframes view-in-from-right {
   from {
     opacity: 0;
-    transform: translateX(10px);
+    transform: translateX(14px);
   }
   to {
     opacity: 1;
@@ -303,7 +306,7 @@
 @keyframes view-in-from-left {
   from {
     opacity: 0;
-    transform: translateX(-10px);
+    transform: translateX(-14px);
   }
   to {
     opacity: 1;
@@ -322,17 +325,149 @@
   }
 }
 
+@keyframes toast-out {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+}
+
+@keyframes chip-in {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes movement-new-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes movement-new-highlight {
+  from {
+    background-color: var(--highlight-new-bg);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+
+@keyframes card-updated-flash {
+  from {
+    background-color: var(--highlight-new-bg);
+    border-color: var(--fg-muted);
+  }
+  to {
+    background-color: var(--bg-surface);
+    border-color: var(--border-subtle);
+  }
+}
+
+@keyframes confirm-circle-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.84);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes svg-check-draw {
+  from {
+    stroke-dashoffset: 36;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes check-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.65);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.1);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes btn-success-fill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes balance-pulse {
+  0% {
+    opacity: 0.65;
+    transform: scale(1.035);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes balance-pulse-reduced {
+  from {
+    opacity: 0.65;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes settled-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
 .animate-backdrop-in {
   animation: sheet-backdrop-in 180ms var(--ease-out) both;
 }
 
 .animate-sheet-in {
-  animation: sheet-panel-in 230ms var(--ease-drawer) both;
+  animation: sheet-panel-in 320ms var(--ease-drawer) both;
 }
 
 @media (min-width: 768px) {
   .animate-sheet-in {
-    animation: sheet-modal-in 180ms var(--ease-out) both;
+    animation: sheet-modal-in 220ms var(--ease-drawer) both;
   }
 
   .animate-sheet-out {
@@ -341,28 +476,90 @@
 }
 
 .animate-dialog-in {
-  animation: dialog-panel-in 180ms var(--ease-out) both;
+  animation: dialog-panel-in 240ms var(--ease-drawer) both;
 }
 
 .animate-view-in {
-  animation: view-in 180ms var(--ease-out) both;
+  animation: view-in 240ms var(--ease-drawer) both;
 }
 
 .animate-view-from-right {
-  animation: view-in-from-right 180ms var(--ease-out) both;
+  animation: view-in-from-right 260ms var(--ease-drawer) both;
 }
 
 .animate-view-from-left {
-  animation: view-in-from-left 180ms var(--ease-out) both;
+  animation: view-in-from-left 260ms var(--ease-drawer) both;
 }
 
 .segmented-indicator {
-  transition: transform 200ms var(--ease-out);
+  transition: transform 280ms var(--ease-drawer);
   will-change: transform;
 }
 
 .animate-toast-in {
   animation: toast-in 200ms var(--ease-out) both;
+}
+
+.animate-toast-out {
+  animation: toast-out 200ms var(--ease-out) forwards;
+}
+
+.animate-chip-in {
+  animation: chip-in 180ms var(--ease-out) both;
+}
+
+.animate-movement-new {
+  animation:
+    movement-new-in 280ms var(--ease-drawer) both,
+    movement-new-highlight 1400ms ease-out both;
+}
+
+.animate-card-updated {
+  animation: card-updated-flash 1100ms ease-out both;
+}
+
+.animate-check-pop {
+  animation: check-pop 240ms var(--ease-out) both;
+}
+
+.animate-btn-success-fill {
+  transform-origin: left center;
+  animation: btn-success-fill 280ms var(--ease-out) both;
+}
+
+.animate-balance-pulse {
+  animation: balance-pulse 260ms var(--ease-out) both;
+}
+
+.animate-settled-pop {
+  animation: settled-pop 360ms var(--ease-out) both;
+}
+
+.animate-confirm-circle-in {
+  animation: confirm-circle-in 260ms var(--ease-out) both;
+}
+
+.animate-svg-check-draw {
+  stroke-dasharray: 36;
+  stroke-dashoffset: 36;
+  animation: svg-check-draw 280ms var(--ease-out) 110ms forwards;
+}
+
+@media (min-width: 1024px) {
+  .scroll-fade-bottom {
+    -webkit-mask-image: linear-gradient(
+      to bottom,
+      black 0%,
+      black calc(100% - 28px),
+      transparent 100%
+    );
+    mask-image: linear-gradient(
+      to bottom,
+      black 0%,
+      black calc(100% - 28px),
+      transparent 100%
+    );
+  }
 }
 
 /* Smooth iOS-like accordion using grid-template-rows */
@@ -372,9 +569,9 @@
   opacity: 0;
   visibility: hidden;
   transition:
-    grid-template-rows 220ms var(--ease-out),
-    opacity 180ms var(--ease-out),
-    visibility 0s linear 220ms;
+    grid-template-rows 280ms var(--ease-drawer),
+    opacity 220ms var(--ease-drawer),
+    visibility 0s linear 280ms;
 }
 
 .collapsible-grid[data-open='true'] {
@@ -382,8 +579,8 @@
   opacity: 1;
   visibility: visible;
   transition:
-    grid-template-rows 220ms var(--ease-out),
-    opacity 180ms var(--ease-out),
+    grid-template-rows 280ms var(--ease-drawer),
+    opacity 220ms var(--ease-drawer),
     visibility 0s linear 0s;
 }
 
@@ -413,16 +610,38 @@
   .animate-view-in,
   .animate-view-from-right,
   .animate-view-from-left,
-  .animate-toast-in {
+  .animate-toast-in,
+  .animate-chip-in,
+  .animate-settled-pop,
+  .animate-check-pop,
+  .animate-btn-success-fill,
+  .animate-confirm-circle-in {
     animation-name: sheet-backdrop-in;
     animation-duration: 140ms;
+  }
+  .animate-svg-check-draw {
+    stroke-dashoffset: 0;
+    animation: none;
+  }
+  .animate-balance-pulse {
+    animation-name: balance-pulse-reduced;
+    animation-duration: 160ms;
   }
   .segmented-indicator {
     transition-duration: 1ms;
   }
-  .animate-sheet-out {
+  .animate-sheet-out,
+  .animate-toast-out {
     animation-name: sheet-backdrop-out;
     animation-duration: 140ms;
+  }
+  .animate-movement-new {
+    animation:
+      sheet-backdrop-in 140ms var(--ease-out) both,
+      movement-new-highlight 1400ms ease-out both;
+  }
+  .animate-card-updated {
+    animation: card-updated-flash 1100ms ease-out both;
   }
   .collapsible-grid {
     transition:

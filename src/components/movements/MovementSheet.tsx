@@ -5,6 +5,7 @@ import {
   Check,
   ChevronDown,
   ImagePlus,
+  Loader2,
   Paperclip,
   Search,
   SlidersHorizontal,
@@ -53,11 +54,12 @@ import type {
   PaymentMethod,
   TransferAllocation,
 } from '../../types/domain';
-import { BottomSheet } from '../ui/BottomSheet';
+import { BottomSheet, type BottomSheetHandle } from '../ui/BottomSheet';
 import { CategoryIcon } from '../ui/CategoryIcon';
 import { Collapsible } from '../ui/Collapsible';
 import { LiquidityDot } from '../ui/LiquidityDot';
 import { ParticipantAvatar } from '../ui/ParticipantAvatar';
+import type { ToastAction } from '../ui/Toast';
 
 export interface TransferPrefill {
   fromParticipantId: string;
@@ -85,7 +87,8 @@ export interface MovementSheetProps {
     options?: { receipt?: CompressedReceipt | null; removeReceipt?: boolean }
   ) => Promise<Movement>;
   onPaymentMethodUsed: (paymentMethodId: string) => void;
-  onToast: (message: string) => void;
+  onToast: (message: string, action?: ToastAction) => void;
+  onViewMovement?: (movement: Movement) => void;
 }
 
 type ExpandableSection = 'currency' | 'payers' | 'split' | 'more' | null;
@@ -603,7 +606,7 @@ function SplitEditor({
                   role="checkbox"
                   aria-checked={checked}
                   onClick={() => onToggleParticipant(p.id)}
-                  className="pressable flex min-h-[48px] min-w-0 flex-1 items-center gap-3 rounded-lg px-1.5 text-left"
+                  className="hover-surface flex min-h-[48px] min-w-0 flex-1 items-center gap-3 rounded-lg px-1.5 text-left transition-colors duration-150 active:bg-[var(--bg-subtle)]"
                 >
                   <span
                     className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-colors ${
@@ -694,6 +697,7 @@ function MovementSheetForm({
   onUpdateMovement,
   onPaymentMethodUsed,
   onToast,
+  onViewMovement,
 }: MovementSheetFormProps) {
   const isEditing = editingMovement != null;
   const isLockedTransfer = Boolean(initialTransfer && !editingMovement);
@@ -1009,6 +1013,8 @@ function MovementSheetForm({
   // Submit / validation state
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState<boolean>(false);
+  const [isClosing, setIsClosing] = useState<boolean>(false);
+  const bottomSheetRef = useRef<BottomSheetHandle | null>(null);
 
   // --- Derived values ---
   const evalResult = useMemo<ParsedAmountResult>(() => {
@@ -1358,6 +1364,7 @@ function MovementSheetForm({
   };
 
   const handleSubmit = async () => {
+    if (isSaving || isClosing) return;
     setErrorMessage(null);
 
     if (isCompressing) {
@@ -1597,6 +1604,7 @@ function MovementSheetForm({
 
     setIsSaving(true);
     try {
+      let saved: Movement;
       if (isEditing && editingMovement) {
         const updatePayload: UpdateMovementInput =
           payload.type === 'EXPENSE'
@@ -1637,24 +1645,35 @@ function MovementSheetForm({
                   beneficiaries: payload.beneficiaries,
                 };
 
-        await onUpdateMovement(editingMovement.id, updatePayload, {
+        saved = await onUpdateMovement(editingMovement.id, updatePayload, {
           receipt: compressedReceipt,
           removeReceipt: removeReceipt && !compressedReceipt,
         });
         if (usedSelfMethodId) onPaymentMethodUsed(usedSelfMethodId);
-        onToast('Cambios guardados');
       } else {
-        await onCreateMovement(payload, compressedReceipt);
+        saved = await onCreateMovement(payload, compressedReceipt);
         if (usedSelfMethodId) onPaymentMethodUsed(usedSelfMethodId);
-        onToast(
-          payload.type === 'EXPENSE'
-            ? 'Gasto guardado'
-            : payload.type === 'TRANSFER'
-              ? 'Pago registrado'
-              : 'Ingreso guardado'
-        );
       }
-      onClose();
+
+      onToast(
+        isEditing
+          ? 'Movimiento actualizado'
+          : payload.type === 'TRANSFER'
+            ? 'Pago registrado'
+            : payload.type === 'INCOME'
+              ? 'Ingreso guardado'
+              : 'Gasto guardado',
+        onViewMovement
+          ? { label: 'Ver', onClick: () => onViewMovement(saved) }
+          : undefined
+      );
+
+      setIsClosing(true);
+      if (bottomSheetRef.current) {
+        bottomSheetRef.current.close();
+      } else {
+        onClose();
+      }
     } catch (err) {
       showError(
         err instanceof Error ? err.message : 'No se pudo guardar el movimiento. Intentá de nuevo.'
@@ -1690,13 +1709,6 @@ function MovementSheetForm({
   const todayStr = getTodayLocalDate();
   const isForeignCurrency = currency !== group.baseCurrency;
 
-  const selectedCategory = useMemo(
-    () =>
-      sortedCategories.find((cat) => cat.id === categoryId) ?? sortedCategories[0],
-    [sortedCategories, categoryId]
-  );
-  const selectedCategoryName = selectedCategory?.name ?? 'Gasto';
-
   const moreSummaryText = (() => {
     const parts: string[] = [];
     if (date !== todayStr) {
@@ -1725,9 +1737,10 @@ function MovementSheetForm({
         ? 'Registrar pago'
         : 'Nuevo ingreso';
 
-  const submitLabel = isSaving
-    ? 'Guardando…'
-    : isEditing
+  const submitLabel =
+    isSaving || isClosing
+      ? 'Guardando…'
+      : isEditing
       ? 'Guardar cambios'
       : movementType === 'EXPENSE'
         ? 'Guardar gasto'
@@ -1849,7 +1862,7 @@ function MovementSheetForm({
           type="button"
           onClick={() => togglePanel('more')}
           aria-expanded={expanded}
-          className="pressable hover-surface flex min-h-[52px] w-full items-center justify-between gap-3 px-3.5 text-left"
+          className="hover-surface flex min-h-[52px] w-full items-center justify-between gap-3 px-3.5 text-left transition-colors duration-150 active:bg-[var(--bg-subtle)]"
         >
           <span className="flex shrink-0 items-center gap-2.5 text-sm font-semibold text-[var(--fg-secondary)]">
             <SlidersHorizontal className="h-4 w-4 shrink-0 text-[var(--fg-muted)]" />
@@ -1968,6 +1981,7 @@ function MovementSheetForm({
 
   return (
     <BottomSheet
+      ref={bottomSheetRef}
       open={open}
       onClose={onClose}
       title={sheetTitle}
@@ -1975,14 +1989,23 @@ function MovementSheetForm({
         <button
           type="button"
           onClick={handleSubmit}
-          disabled={isSaving || isCompressing}
-          className="pressable flex min-h-[50px] w-full items-center justify-center rounded-2xl bg-[var(--action-bg)] px-4 text-sm font-bold text-[var(--action-fg)] disabled:opacity-50"
+          disabled={isSaving || isClosing || isCompressing}
+          className="pressable flex min-h-[50px] w-full items-center justify-center gap-2 rounded-2xl bg-[var(--action-bg)] px-4 text-sm font-bold text-[var(--action-fg)] transition-colors duration-200 disabled:opacity-50"
         >
-          {submitLabel}
+          {(isSaving || isClosing) && (
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+          )}
+          <span>{submitLabel}</span>
         </button>
       }
     >
-      <div ref={scrollBodyRef}>
+      <fieldset
+        disabled={isSaving || isClosing}
+        className={`min-w-0 border-0 p-0 m-0 transition-opacity duration-150 ${
+          isSaving || isClosing ? 'pointer-events-none opacity-65' : ''
+        }`}
+      >
+        <div ref={scrollBodyRef}>
         {/* Selector de tipo anclado arriba (colapsable suave, sin saltos al cambiar de tab) */}
         {!isEditing && !isLockedTransfer && (
           <Collapsible open={showTypePicker}>
@@ -2069,12 +2092,21 @@ function MovementSheetForm({
               </Collapsible>
             </div>
 
-            {/* 3. Categoría primero en fila horizontal scrolleable + detalle opcional */}
+            {/* 3. Categoría primero en fila horizontal scrolleable (wrap en desktop) + detalle opcional */}
             <div className="space-y-2.5">
               <div
-                className="no-scrollbar flex gap-1.5 overflow-x-auto pb-0.5"
+                className="no-scrollbar flex gap-1.5 overflow-x-auto pb-0.5 sm:flex-wrap sm:overflow-visible"
                 role="group"
                 aria-label="Categoría del gasto"
+                onWheel={(e) => {
+                  const el = e.currentTarget;
+                  if (
+                    el.scrollWidth > el.clientWidth &&
+                    Math.abs(e.deltaY) > Math.abs(e.deltaX)
+                  ) {
+                    el.scrollLeft += e.deltaY;
+                  }
+                }}
               >
                 {sortedCategories.map((cat) => {
                   const selected = categoryId === cat.id;
@@ -2107,8 +2139,12 @@ function MovementSheetForm({
                   maxLength={160}
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder={`Detalle (opcional · ${selectedCategoryName})`}
-                  className="min-h-[48px] w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 text-base font-semibold text-[var(--fg-primary)] placeholder:font-normal placeholder:text-[var(--fg-muted)] focus:border-[var(--fg-primary)] focus:outline-none"
+                  placeholder="Agregar detalle (opcional)"
+                  className={`min-h-[46px] w-full rounded-2xl border px-3.5 text-base font-medium text-[var(--fg-primary)] transition-colors duration-150 placeholder:font-normal placeholder:text-[var(--fg-muted)] focus:border-solid focus:border-[var(--fg-primary)] focus:bg-[var(--bg-surface)] focus:outline-none ${
+                    title.trim() === ''
+                      ? 'border-dashed border-[var(--border-strong)]/60 bg-[var(--bg-subtle)]/55'
+                      : 'border-solid border-[var(--border-subtle)] bg-[var(--bg-surface)]'
+                  }`}
                 />
               </div>
             </div>
@@ -2119,7 +2155,7 @@ function MovementSheetForm({
                 type="button"
                 onClick={() => togglePanel('payers')}
                 aria-expanded={activePanel === 'payers'}
-                className="pressable hover-surface flex min-h-[56px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left"
+                className="hover-surface flex min-h-[56px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left transition-colors duration-150 active:bg-[var(--bg-subtle)]"
               >
                 <span className="shrink-0 text-sm font-semibold text-[var(--fg-secondary)]">
                   Pagó
@@ -2252,7 +2288,7 @@ function MovementSheetForm({
                                   role="checkbox"
                                   aria-checked={checked}
                                   onClick={() => handleToggleMultiPayerParticipant(p.id)}
-                                  className="pressable flex min-h-[44px] min-w-0 flex-1 items-center gap-2.5 text-left"
+                                  className="hover-surface -ml-1.5 flex min-h-[44px] min-w-0 flex-1 items-center gap-2.5 rounded-lg px-1.5 text-left transition-colors duration-150 active:bg-[var(--bg-subtle)]"
                                 >
                                   <span
                                     className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${
@@ -2323,7 +2359,7 @@ function MovementSheetForm({
                 type="button"
                 onClick={() => togglePanel('split')}
                 aria-expanded={activePanel === 'split'}
-                className="pressable hover-surface flex min-h-[56px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left"
+                className="hover-surface flex min-h-[56px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left transition-colors duration-150 active:bg-[var(--bg-subtle)]"
               >
                 <span className="shrink-0 text-sm font-semibold text-[var(--fg-secondary)]">
                   Participan
@@ -2506,7 +2542,7 @@ function MovementSheetForm({
                                 onClick={() =>
                                   handleSelectTransferParticipant(target, p.id)
                                 }
-                                className={`pressable flex min-h-[44px] w-full items-center justify-between gap-2.5 px-3 py-2 text-left transition-colors ${
+                                className={`flex min-h-[44px] w-full items-center justify-between gap-2.5 px-3 py-2 text-left transition-colors duration-150 active:bg-[var(--bg-subtle)] ${
                                   selected
                                     ? 'bg-[var(--bg-subtle)]/75'
                                     : 'hover-surface'
@@ -2563,7 +2599,7 @@ function MovementSheetForm({
                       type="button"
                       onClick={() => handleToggleTransferPicker('from')}
                       aria-expanded={openTransferPicker === 'from'}
-                      className="pressable hover-surface flex min-h-[56px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left"
+                      className="hover-surface flex min-h-[56px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left transition-colors duration-150 active:bg-[var(--bg-subtle)]"
                     >
                       <span className="flex min-w-0 flex-1 items-center gap-2.5">
                         <span className="w-10 shrink-0 text-[11px] font-bold uppercase tracking-wide text-[var(--fg-muted)]">
@@ -2625,7 +2661,7 @@ function MovementSheetForm({
                       type="button"
                       onClick={() => handleToggleTransferPicker('to')}
                       aria-expanded={openTransferPicker === 'to'}
-                      className="pressable hover-surface flex min-h-[56px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left"
+                      className="hover-surface flex min-h-[56px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left transition-colors duration-150 active:bg-[var(--bg-subtle)]"
                     >
                       <span className="flex min-w-0 flex-1 items-center gap-2.5">
                         <span className="w-10 shrink-0 text-[11px] font-bold uppercase tracking-wide text-[var(--fg-muted)]">
@@ -2718,7 +2754,7 @@ function MovementSheetForm({
                   type="button"
                   onClick={() => togglePanel('payers')}
                   aria-expanded={activePanel === 'payers'}
-                  className="pressable hover-surface flex min-h-[56px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left"
+                  className="hover-surface flex min-h-[56px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left transition-colors duration-150 active:bg-[var(--bg-subtle)]"
                 >
                   <span className="shrink-0 text-sm font-semibold text-[var(--fg-secondary)]">
                     Lo recibió
@@ -2822,7 +2858,7 @@ function MovementSheetForm({
                   type="button"
                   onClick={() => togglePanel('split')}
                   aria-expanded={activePanel === 'split'}
-                  className="pressable hover-surface flex min-h-[56px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left"
+                  className="hover-surface flex min-h-[56px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left transition-colors duration-150 active:bg-[var(--bg-subtle)]"
                 >
                   <span className="shrink-0 text-sm font-semibold text-[var(--fg-secondary)]">
                     Participan
@@ -2897,7 +2933,8 @@ function MovementSheetForm({
             </div>
           </Collapsible>
         )}
-      </div>
+        </div>
+      </fieldset>
     </BottomSheet>
   );
 }

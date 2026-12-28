@@ -1,17 +1,24 @@
 import {
   useCallback,
   useEffect,
+  useImperativeHandle,
   useRef,
   useState,
   type AnimationEvent,
   type ReactNode,
+  type Ref,
   type TouchEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { acquireScrollLock } from '../../lib/scrollLock';
 
+export interface BottomSheetHandle {
+  close: () => void;
+}
+
 interface BottomSheetProps {
+  ref?: Ref<BottomSheetHandle>;
   open: boolean;
   onClose: () => void;
   title?: string;
@@ -50,6 +57,7 @@ const INITIAL_DRAG_STATE: DragState = {
 };
 
 export function BottomSheet({
+  ref,
   open,
   onClose,
   title,
@@ -118,6 +126,14 @@ export function BottomSheet({
       onCloseRef.current();
     }, CLOSE_DURATION_MS);
   }, []);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      close: triggerAnimatedClose,
+    }),
+    [triggerAnimatedClose],
+  );
 
   // Solo reaccionar a cambios reales de la prop `open` (false -> true o true -> false)
   useEffect(() => {
@@ -353,7 +369,7 @@ export function BottomSheet({
       {/* Backdrop */}
       <div
         ref={backdropRef}
-        className={`${!closing && !hasEntered ? 'animate-backdrop-in' : ''} fixed inset-0 bg-[#101216]/55 backdrop-blur-[2px] dark:bg-black/72`}
+        className={`${!closing && !hasEntered ? 'animate-backdrop-in' : ''} fixed inset-0 touch-none bg-[#101216]/55 backdrop-blur-[2px] dark:bg-black/72`}
         style={backdropStyle}
         onClick={triggerAnimatedClose}
         aria-hidden="true"
@@ -372,52 +388,60 @@ export function BottomSheet({
             : !closing && !hasEntered
               ? 'animate-sheet-in'
               : ''
-        } relative z-10 flex w-full flex-col overflow-hidden rounded-t-[24px] bg-[var(--bg-surface)] shadow-[0_-12px_40px_rgba(16,18,22,0.18)] dark:shadow-[0_-12px_40px_rgba(0,0,0,0.5)] md:max-w-lg md:rounded-3xl md:border md:border-[var(--border-subtle)] md:shadow-[0_24px_64px_-12px_rgba(16,18,22,0.22),0_4px_16px_rgba(16,18,22,0.08)] dark:md:shadow-[0_24px_64px_-12px_rgba(0,0,0,0.65)] ${maxHeightClass} md:max-h-[85dvh]`}
+        } relative z-10 flex w-full flex-col rounded-t-[24px] bg-[var(--bg-surface)] shadow-[0_-12px_40px_rgba(16,18,22,0.18)] dark:shadow-[0_-12px_40px_rgba(0,0,0,0.5)] md:max-w-lg md:rounded-3xl md:border md:border-[var(--border-subtle)] md:shadow-[0_24px_64px_-12px_rgba(16,18,22,0.22),0_4px_16px_rgba(16,18,22,0.08)] dark:md:shadow-[0_24px_64px_-12px_rgba(0,0,0,0.65)] ${maxHeightClass} md:max-h-[85dvh]`}
       >
-        {/* Drag handle + header */}
-        <div
-          onTouchStart={handleHeaderTouchStart}
-          className="shrink-0 touch-none select-none"
-        >
-          <div className="flex justify-center pt-2.5 pb-1 md:hidden" aria-hidden="true">
-            <div className="h-1 w-10 rounded-full bg-[var(--border-strong)]" />
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-t-[24px] md:rounded-3xl">
+          {/* Drag handle + header */}
+          <div
+            onTouchStart={handleHeaderTouchStart}
+            className="shrink-0 touch-none select-none"
+          >
+            <div className="flex justify-center pt-2.5 pb-1 md:hidden" aria-hidden="true">
+              <div className="h-1 w-10 rounded-full bg-[var(--border-strong)]" />
+            </div>
+
+            {(title || headerRight) && (
+              <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-4 py-2.5">
+                <h2 className="truncate text-base font-bold tracking-[-0.02em] text-[var(--fg-primary)]">
+                  {title}
+                </h2>
+                <div className="flex items-center gap-1">
+                  {headerRight}
+                  <button
+                    type="button"
+                    onClick={triggerAnimatedClose}
+                    className="pressable hover-surface flex h-11 w-11 items-center justify-center rounded-full text-[var(--fg-secondary)]"
+                    aria-label="Cerrar"
+                  >
+                    <X className="h-5 w-5" />
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
-          {(title || headerRight) && (
-            <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-4 py-2.5">
-              <h2 className="truncate text-base font-bold tracking-[-0.02em] text-[var(--fg-primary)]">
-                {title}
-              </h2>
-              <div className="flex items-center gap-1">
-                {headerRight}
-                <button
-                  type="button"
-                  onClick={triggerAnimatedClose}
-                  className="pressable hover-surface flex h-11 w-11 items-center justify-center rounded-full text-[var(--fg-secondary)]"
-                  aria-label="Cerrar"
-                >
-                  <X className="h-5 w-5" />
-                </button>
-              </div>
+          <div
+            ref={scrollContainerRef}
+            onTouchStart={handleBodyTouchStart}
+            className={`flex-1 overflow-y-auto overscroll-contain px-4 pt-4 ${
+              footer ? 'pb-4' : 'pb-[calc(1rem+env(safe-area-inset-bottom,0px))]'
+            }`}
+          >
+            {children}
+          </div>
+
+          {footer && (
+            <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 pt-3 pb-[calc(0.875rem+env(safe-area-inset-bottom))]">
+              {footer}
             </div>
           )}
         </div>
 
+        {/* Faldón inferior para iOS Safari: cubre la franja que queda al contraerse la barra inferior */}
         <div
-          ref={scrollContainerRef}
-          onTouchStart={handleBodyTouchStart}
-          className={`flex-1 overflow-y-auto overscroll-contain px-4 pt-4 ${
-            footer ? 'pb-4' : 'pb-[calc(1rem+env(safe-area-inset-bottom,0px))]'
-          }`}
-        >
-          {children}
-        </div>
-
-        {footer && (
-          <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 pt-3 pb-[calc(0.875rem+env(safe-area-inset-bottom))]">
-            {footer}
-          </div>
-        )}
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-full -mt-px h-[180px] bg-[var(--bg-surface)] md:hidden"
+        />
       </div>
     </div>,
     document.body,

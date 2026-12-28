@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
@@ -51,17 +51,6 @@ export function HomePage() {
     removeRecentGroup,
   } = useLocalPreferences();
 
-  // Auto-entrada al último grupo usado salvo que el usuario pida explícitamente elegir
-  useEffect(() => {
-    if (
-      isFirebaseConfigured &&
-      recentGroups.length > 0 &&
-      searchParams.get('choose') !== '1'
-    ) {
-      navigate(`/g/${recentGroups[0]!.id}`, { replace: true });
-    }
-  }, [recentGroups, searchParams, navigate]);
-
   // Estado del formulario "Unirme"
   const [joinInput, setJoinInput] = useState('');
   const [joinError, setJoinError] = useState<string | null>(null);
@@ -82,6 +71,29 @@ export function HomePage() {
   const [myTempId, setMyTempId] = useState<string | null>(null);
   const [createError, setCreateError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [isNavigatingToCreated, setIsNavigatingToCreated] = useState(false);
+  const navigateTimerRef = useRef<number | null>(null);
+
+  const shouldAutoRedirect =
+    isFirebaseConfigured &&
+    recentGroups.length > 0 &&
+    searchParams.get('choose') !== '1' &&
+    !isNavigatingToCreated;
+
+  // Auto-entrada al último grupo usado salvo que el usuario pida explícitamente elegir
+  useEffect(() => {
+    if (shouldAutoRedirect) {
+      navigate(`/g/${recentGroups[0]!.id}`, { replace: true });
+    }
+  }, [shouldAutoRedirect, recentGroups, navigate]);
+
+  useEffect(() => {
+    return () => {
+      if (navigateTimerRef.current !== null) {
+        window.clearTimeout(navigateTimerRef.current);
+      }
+    };
+  }, []);
 
   const toggleTheme = () => {
     setTheme(resolvedTheme === 'dark' ? 'light' : 'dark');
@@ -210,6 +222,7 @@ export function HomePage() {
         }
       }
 
+      setIsNavigatingToCreated(true);
       touchRecentGroup({
         id: created.id,
         name: created.name,
@@ -218,7 +231,13 @@ export function HomePage() {
 
       setCreateOpen(false);
       resetCreateForm();
-      navigate(`/g/${created.id}`);
+      if (navigateTimerRef.current !== null) {
+        window.clearTimeout(navigateTimerRef.current);
+      }
+      navigateTimerRef.current = window.setTimeout(() => {
+        navigateTimerRef.current = null;
+        navigate(`/g/${created.id}`);
+      }, 150);
     } catch (err) {
       const message =
         err instanceof Error
@@ -229,6 +248,11 @@ export function HomePage() {
       setCreating(false);
     }
   };
+
+  // Evitar flash de 1 frame de HomePage mientras se redirige al último grupo
+  if (shouldAutoRedirect) {
+    return <div className="min-h-[100dvh] bg-[var(--bg-canvas)]" />;
+  }
 
   // Pantalla cuando falta configurar Firebase
   if (!isFirebaseConfigured) {
@@ -354,7 +378,7 @@ export function HomePage() {
                   <button
                     type="button"
                     onClick={() => navigate(`/g/${item.id}`)}
-                    className="pressable hover-surface flex min-h-[62px] min-w-0 flex-1 items-center gap-3 px-3.5 py-2.5 text-left"
+                    className="hover-surface flex min-h-[62px] min-w-0 flex-1 items-center gap-3 px-3.5 py-2.5 text-left transition-colors duration-150 active:bg-[var(--bg-subtle)]"
                   >
                     <GroupIconBadge name={item.name} id={item.id} size="md" />
                     <div className="min-w-0 flex-1">
@@ -552,29 +576,31 @@ export function HomePage() {
             </div>
 
             {participants.length > 0 && (
-              <>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  {participants.map((p) => (
-                    <span
-                      key={p.tempId}
-                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] pl-2 pr-0 text-sm font-semibold text-[var(--fg-primary)]"
+              <div className="mt-3 flex flex-wrap gap-2">
+                {participants.map((p) => (
+                  <span
+                    key={p.tempId}
+                    className="animate-chip-in inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] pl-2 pr-0 text-sm font-semibold text-[var(--fg-primary)]"
+                  >
+                    <ParticipantAvatar name={p.name} id={p.tempId} size="xs" />
+                    <span>{p.name}</span>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveParticipant(p.tempId)}
+                      className="pressable flex h-11 w-11 items-center justify-center rounded-full text-[var(--fg-secondary)] hover:bg-[var(--bg-surface)]"
+                      aria-label={`Quitar a ${p.name}`}
                     >
-                      <ParticipantAvatar name={p.name} id={p.tempId} size="xs" />
-                      <span>{p.name}</span>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveParticipant(p.tempId)}
-                        className="pressable flex h-11 w-11 items-center justify-center rounded-full text-[var(--fg-secondary)] hover:bg-[var(--bg-surface)]"
-                        aria-label={`Quitar a ${p.name}`}
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    </span>
-                  ))}
-                </div>
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
 
-                {/* Selección rápida de identidad */}
-                <div className="mt-3.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3">
+            {/* Selección rápida de identidad */}
+            <Collapsible open={participants.length > 0}>
+              <div className="pt-3.5">
+                <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3">
                   <span className="block text-xs font-bold uppercase tracking-[0.04em] text-[var(--fg-secondary)]">
                     ¿Cuál sos vos? (opcional)
                   </span>
@@ -599,8 +625,8 @@ export function HomePage() {
                     })}
                   </div>
                 </div>
-              </>
-            )}
+              </div>
+            </Collapsible>
           </div>
 
           {/* Moneda base (chip compacto preseleccionado) */}
