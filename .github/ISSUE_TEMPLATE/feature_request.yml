@@ -1,0 +1,26 @@
+name: Sugerir una mejora
+description: Propón una nueva funcionalidad o mejora para Moroso
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problema o necesidad
+      description: Qué problema resuelve esta idea o qué te gustaría poder hacer.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Propuesta
+      description: Cómo imaginas que debería funcionar.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Contexto adicional
+      description: Capturas, referencias o detalles extra (opcional).
+    validations:
+      required: false

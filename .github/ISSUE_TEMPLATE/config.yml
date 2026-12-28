@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Abrir Moroso (app en producción)
+    url: https://holamoroso.web.app
+    about: Accede a la versión en vivo de Moroso
