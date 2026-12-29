@@ -91,6 +91,12 @@ describe('exchangeRates display helpers', () => {
       expect(Number.isNaN(toDisplayRate(0, true))).toBe(true);
       expect(Number.isNaN(toDisplayRate(-5, false))).toBe(true);
     });
+
+    it('never rounds very large positive inverted rates down to 0', () => {
+      const tiny = fromDisplayRate(500_000_000, true);
+      expect(Number.isFinite(tiny)).toBe(true);
+      expect(tiny).toBeGreaterThan(0);
+    });
   });
 
   describe('formatDisplayRateInput', () => {
@@ -244,5 +250,18 @@ describe('exchangeRates 12h TTL cache and offline fallback', () => {
     }) as unknown as typeof fetch;
 
     await expect(fetchLiveExchangeRates('USD', ['ARS'])).rejects.toThrow('Failed to fetch');
+  });
+
+  it('ignores corrupted cache entries with ratesToBase: null', () => {
+    storage.setItem(
+      'moroso_fx_v1_USD_bolsa',
+      JSON.stringify({
+        baseCurrency: 'USD',
+        ratesToBase: null,
+        fetchedAt: new Date('2026-06-01T12:00:00.000Z').toISOString(),
+        source: 'corrupt',
+      })
+    );
+    expect(getCachedExchangeRates('USD', 'bolsa', { allowStale: true })).toBeNull();
   });
 });

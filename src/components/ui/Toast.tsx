@@ -18,23 +18,24 @@ export function Toast({ message, action, onDismiss }: ToastProps) {
   const [renderedAction, setRenderedAction] = useState<ToastAction | null>(action ?? null);
   const [closing, setClosing] = useState(false);
   const renderedMessageRef = useRef<string | null>(message);
+  const actionRef = useRef<ToastAction | null>(action ?? null);
+  actionRef.current = action ?? null;
   const timerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (timerRef.current !== null) {
-      window.clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-
     if (message) {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
       renderedMessageRef.current = message;
       setRenderedMessage(message);
-      setRenderedAction(action ?? null);
+      setRenderedAction(actionRef.current);
       setClosing(false);
       return;
     }
 
-    if (renderedMessageRef.current !== null) {
+    if (renderedMessageRef.current !== null && timerRef.current === null) {
       setClosing(true);
       timerRef.current = window.setTimeout(() => {
         timerRef.current = null;
@@ -43,6 +44,12 @@ export function Toast({ message, action, onDismiss }: ToastProps) {
         setRenderedAction(null);
         setClosing(false);
       }, TOAST_EXIT_MS);
+    }
+  }, [message]);
+
+  useEffect(() => {
+    if (message) {
+      setRenderedAction(action ?? null);
     }
   }, [message, action]);
 
@@ -68,7 +75,7 @@ export function Toast({ message, action, onDismiss }: ToastProps) {
       className="pointer-events-none fixed inset-x-0 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] z-50 flex justify-center px-4"
     >
       <div
-        className={`${closing ? 'animate-toast-out' : 'animate-toast-in'} ${renderedAction ? 'pointer-events-auto' : ''} inline-flex items-center gap-2 rounded-full bg-[var(--bg-shell)] px-4 py-2.5 text-sm font-semibold text-[var(--fg-shell)] shadow-[0_10px_28px_rgba(16,18,22,0.28)] dark:border dark:border-[var(--border-strong)]`}
+        className={`${closing ? 'animate-toast-out' : 'animate-toast-in'} ${renderedAction && !closing ? 'pointer-events-auto' : ''} inline-flex items-center gap-2 rounded-full bg-[var(--bg-shell)] px-4 py-2.5 text-sm font-semibold text-[var(--fg-shell)] shadow-[0_10px_28px_rgba(16,18,22,0.28)] dark:border dark:border-[var(--border-strong)]`}
       >
         {!isError && (
           <span

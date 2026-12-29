@@ -309,11 +309,14 @@ function updateStoreState(
   const current = loadLocalPreferences();
   const next = updater(current);
   saveLocalPreferences(next);
+  const resolvedTheme = resolveTheme(next.theme, getSystemPrefersDark());
   currentSnapshot = {
     state: next,
-    resolvedTheme: resolveTheme(next.theme, getSystemPrefersDark()),
+    resolvedTheme,
   };
-  applyThemeToDocument(next.theme);
+  if (next.theme !== current.theme) {
+    applyThemeToDocument(next.theme);
+  }
   notifyListeners();
 }
 

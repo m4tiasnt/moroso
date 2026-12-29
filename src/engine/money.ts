@@ -143,12 +143,23 @@ export function formatMoney(
   currency: string,
   locale = 'es-AR'
 ): string {
-  const amount = fromMinorUnits(minorUnits);
+  const safeMinor = Number.isFinite(minorUnits) ? minorUnits : 0;
+  const amount = Number.isSafeInteger(safeMinor)
+    ? fromMinorUnits(safeMinor)
+    : safeMinor / 100;
+  const normalizedCurrency =
+    typeof currency === 'string' && currency.trim().length > 0
+      ? currency.trim().toUpperCase()
+      : 'USD';
   try {
-    return getCurrencyFormatter(locale, currency).format(amount);
+    return getCurrencyFormatter(locale, normalizedCurrency).format(amount);
   } catch {
-    const formattedNumber = getDecimalFormatter(locale).format(amount);
-    return `${currency.toUpperCase()} ${formattedNumber}`;
+    try {
+      const formattedNumber = getDecimalFormatter(locale).format(amount);
+      return `${normalizedCurrency} ${formattedNumber}`;
+    } catch {
+      return `${normalizedCurrency} ${amount.toFixed(2)}`;
+    }
   }
 }
 
@@ -221,43 +232,86 @@ export function allocateMinorUnits(
   }
 
   const totalWeight = entries.reduce((sum, [, w]) => sum + w, 0);
-  if (totalWeight <= 0) {
-    throw new RangeError('La suma de pesos debe ser mayor a 0.');
+  if (!Number.isFinite(totalWeight) || totalWeight <= 0) {
+    throw new RangeError('La suma de pesos debe ser finita y mayor a 0.');
   }
 
   const sign = totalMinor < 0 ? -1 : 1;
   const absTotal = Math.abs(totalMinor);
 
+  // Camino exacto sin pérdida de precisión flotante cuando los pesos enteros ya suman absTotal (ej. EXACT)
+  if (
+    totalWeight === absTotal &&
+    entries.every(([, w]) => Number.isSafeInteger(w) && w >= 0)
+  ) {
+    for (const [participantId, weight] of entries) {
+      const val = weight * sign;
+      result[participantId] = val === 0 ? 0 : val;
+    }
+    return result;
+  }
+
   const shares = entries.map(([participantId, weight]) => {
-    const exact = (absTotal * weight) / totalWeight;
+    // Usar absTotal * (weight / totalWeight) evita overflow de (absTotal * weight) hacia Infinity
+    const ratio = weight / totalWeight;
+    const exact = absTotal * ratio;
     const floored = Math.floor(exact);
     const remainder = exact - floored;
     return { participantId, weight, floored, remainder };
   });
 
-  let distributed = shares.reduce((sum, item) => sum + item.floored, 0);
-  let leftover = absTotal - distributed;
-
-  // Ordenar por resto descendente; empate determinista por participantId ascendente
-  const ranked = [...shares]
-    .filter((item) => item.weight > 0)
-    .sort((a, b) => {
-      const diff = b.remainder - a.remainder;
-      if (Math.abs(diff) > 1e-12) {
-        return diff;
-      }
-      return compareParticipantIds(a.participantId, b.participantId);
-    });
+  const distributed = shares.reduce((sum, item) => sum + item.floored, 0);
+  const leftover = absTotal - distributed;
 
   const extraById = new Map<string, number>();
-  for (let i = 0; i < leftover; i += 1) {
-    const candidate = ranked[i % ranked.length];
-    if (candidate) {
-      extraById.set(
-        candidate.participantId,
-        (extraById.get(candidate.participantId) ?? 0) + 1
-      );
-      distributed += 1;
+
+  if (leftover > 0) {
+    // Ordenar por resto descendente; empate determinista por participantId ascendente
+    const ranked = [...shares]
+      .filter((item) => item.weight > 0)
+      .sort((a, b) => {
+        const diff = b.remainder - a.remainder;
+        if (Math.abs(diff) > 1e-12) {
+          return diff;
+        }
+        return compareParticipantIds(a.participantId, b.participantId);
+      });
+
+    for (let i = 0; i < leftover; i += 1) {
+      const candidate = ranked[i % ranked.length];
+      if (candidate) {
+        extraById.set(
+          candidate.participantId,
+          (extraById.get(candidate.participantId) ?? 0) + 1
+        );
+      }
+    }
+  } else if (leftover < 0) {
+    // Ajuste defensivo si el redondeo flotante superó absTotal en alguna unidad
+    const excess = -leftover;
+    const rankedForTrim = [...shares]
+      .filter((item) => item.floored > 0)
+      .sort((a, b) => {
+        const diff = a.remainder - b.remainder;
+        if (Math.abs(diff) > 1e-12) {
+          return diff;
+        }
+        return compareParticipantIds(b.participantId, a.participantId);
+      });
+
+    let remainingExcess = excess;
+    while (remainingExcess > 0 && rankedForTrim.length > 0) {
+      let progressed = false;
+      for (const candidate of rankedForTrim) {
+        if (remainingExcess <= 0) break;
+        const currentExtra = extraById.get(candidate.participantId) ?? 0;
+        if (candidate.floored + currentExtra > 0) {
+          extraById.set(candidate.participantId, currentExtra - 1);
+          remainingExcess -= 1;
+          progressed = true;
+        }
+      }
+      if (!progressed) break;
     }
   }
 

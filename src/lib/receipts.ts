@@ -1,7 +1,9 @@
 export const MAX_RECEIPT_DIMENSION = 800;
 export const MAX_RECEIPT_BYTES = 150 * 1024; // 150 KB (153.600 bytes)
 export const MAX_RECEIPT_DATA_URL_LENGTH = 220_000;
+export const MAX_RECEIPT_INPUT_BYTES = 25 * 1024 * 1024; // 25 MB pre-decode cap
 export const RECEIPT_QUALITY_STEPS = [0.82, 0.7, 0.58, 0.45] as const;
+const IMAGE_DECODE_TIMEOUT_MS = 15_000;
 
 export type ReceiptMimeType = 'image/webp' | 'image/jpeg';
 
@@ -90,16 +92,42 @@ async function decodeImageFile(file: File): Promise<DecodedImageSource> {
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const element = new Image();
-      element.onload = () => resolve(element);
+      let settled = false;
+      const finish = (cb: () => void) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        element.onload = null;
+        element.onerror = null;
+        element.onabort = null;
+        cb();
+      };
+      const timer = setTimeout(() => {
+        finish(() => {
+          element.src = '';
+          reject(new Error('La imagen tardó demasiado en procesarse. Probá con otra foto.'));
+        });
+      }, IMAGE_DECODE_TIMEOUT_MS);
+
+      element.onload = () => finish(() => resolve(element));
       element.onerror = () =>
-        reject(new Error('No se pudo leer la imagen seleccionada. Verificá el formato del archivo.'));
+        finish(() =>
+          reject(new Error('No se pudo leer la imagen seleccionada. Verificá el formato del archivo.'))
+        );
+      element.onabort = () =>
+        finish(() =>
+          reject(new Error('Se canceló la lectura de la imagen. Intentá de nuevo.'))
+        );
       element.src = objectUrl;
     });
     return {
       source: img,
       width: img.naturalWidth || img.width,
       height: img.naturalHeight || img.height,
-      cleanup: () => URL.revokeObjectURL(objectUrl),
+      cleanup: () => {
+        img.src = '';
+        URL.revokeObjectURL(objectUrl);
+      },
     };
   } catch (err) {
     URL.revokeObjectURL(objectUrl);
@@ -107,9 +135,25 @@ async function decodeImageFile(file: File): Promise<DecodedImageSource> {
   }
 }
 
-function resolveSupportedMimeType(canvas: HTMLCanvasElement): ReceiptMimeType {
-  const probe = canvas.toDataURL('image/webp', 0.8);
-  return probe.startsWith('data:image/webp') ? 'image/webp' : 'image/jpeg';
+let cachedSupportedMimeType: ReceiptMimeType | null = null;
+
+function resolveSupportedMimeType(): ReceiptMimeType {
+  if (cachedSupportedMimeType) return cachedSupportedMimeType;
+  const probeCanvas = document.createElement('canvas');
+  probeCanvas.width = 1;
+  probeCanvas.height = 1;
+  try {
+    const probe = probeCanvas.toDataURL('image/webp', 0.8);
+    cachedSupportedMimeType = probe.startsWith('data:image/webp')
+      ? 'image/webp'
+      : 'image/jpeg';
+  } catch {
+    cachedSupportedMimeType = 'image/jpeg';
+  } finally {
+    probeCanvas.width = 0;
+    probeCanvas.height = 0;
+  }
+  return cachedSupportedMimeType;
 }
 
 /**
@@ -121,11 +165,16 @@ export async function compressReceiptImage(file: File): Promise<CompressedReceip
     throw new Error('El archivo seleccionado no es una imagen válida.');
   }
 
+  if (file.size > MAX_RECEIPT_INPUT_BYTES) {
+    throw new Error('La foto seleccionada es demasiado pesada. Probá con una imagen más liviana.');
+  }
+
   if (typeof document === 'undefined') {
     throw new Error('La compresión de tickets solo está disponible en el navegador.');
   }
 
   const decoded = await decodeImageFile(file);
+  let canvas: HTMLCanvasElement | null = null;
   try {
     const { width, height } = computeScaledDimensions(
       decoded.width,
@@ -133,7 +182,7 @@ export async function compressReceiptImage(file: File): Promise<CompressedReceip
       MAX_RECEIPT_DIMENSION
     );
 
-    const canvas = document.createElement('canvas');
+    canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
 
@@ -142,7 +191,7 @@ export async function compressReceiptImage(file: File): Promise<CompressedReceip
       throw new Error('No se pudo inicializar el contexto gráfico para comprimir el ticket.');
     }
 
-    const mimeType = resolveSupportedMimeType(canvas);
+    const mimeType = resolveSupportedMimeType();
 
     // Relleno blanco para evitar fondos negros si se convierte un PNG con transparencia a JPEG
     if (mimeType === 'image/jpeg') {
@@ -170,5 +219,9 @@ export async function compressReceiptImage(file: File): Promise<CompressedReceip
     );
   } finally {
     decoded.cleanup();
+    if (canvas) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
   }
 }

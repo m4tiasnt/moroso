@@ -28,19 +28,31 @@ export type CurrencyCode = z.infer<typeof CurrencyCodeSchema>;
 export const PositiveMinorUnitsSchema = z
   .number()
   .int('El monto debe estar en enteros (minor units)')
+  .safe('El monto excede el rango seguro de enteros')
   .positive('El monto debe ser mayor a 0');
 
 export const NonNegativeMinorUnitsSchema = z
   .number()
   .int('El monto debe estar en enteros (minor units)')
+  .safe('El monto excede el rango seguro de enteros')
   .nonnegative('El monto no puede ser negativo');
 
 export const ParticipantSchema = z.object({
   id: z.string().min(1).max(64),
   name: z.string().trim().min(1).max(60),
   active: z.boolean().default(true),
-  paymentAlias: z.string().trim().max(120).optional(),
-  paymentAliasUsd: z.string().trim().max(120).optional(),
+  paymentAlias: z
+    .string()
+    .trim()
+    .max(120)
+    .nullish()
+    .transform((val) => (val == null ? undefined : val)),
+  paymentAliasUsd: z
+    .string()
+    .trim()
+    .max(120)
+    .nullish()
+    .transform((val) => (val == null ? undefined : val)),
   createdAt: z.string().min(1),
 });
 export type Participant = z.infer<typeof ParticipantSchema>;
@@ -74,8 +86,8 @@ export type PayerLine = z.infer<typeof PayerLineSchema>;
 export const BeneficiarySplitSchema = z.object({
   participantId: z.string().min(1).max(64),
   amountMinor: NonNegativeMinorUnitsSchema.optional(),
-  percent: z.number().min(0).max(100).optional(),
-  shares: z.number().nonnegative().optional(),
+  percent: z.number().finite().min(0).max(100).optional(),
+  shares: z.number().finite().nonnegative().max(1_000_000_000).optional(),
 });
 export type BeneficiarySplit = z.infer<typeof BeneficiarySplitSchema>;
 
@@ -246,7 +258,12 @@ export type Movement = z.infer<typeof MovementSchema>;
 export const GroupSchema = z.object({
   id: z.string().length(12),
   name: z.string().trim().min(1).max(100),
-  icon: z.string().trim().max(40).optional(),
+  icon: z
+    .string()
+    .trim()
+    .max(40)
+    .nullish()
+    .transform((val) => (val == null ? undefined : val)),
   baseCurrency: CurrencyCodeSchema,
   exchangeRates: z.record(CurrencyCodeSchema, z.number().finite().positive()),
   participants: z.array(ParticipantSchema).min(1).max(50),

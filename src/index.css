@@ -480,15 +480,15 @@
 }
 
 .animate-view-in {
-  animation: view-in 240ms var(--ease-drawer) both;
+  animation: view-in 240ms var(--ease-drawer) backwards;
 }
 
 .animate-view-from-right {
-  animation: view-in-from-right 260ms var(--ease-drawer) both;
+  animation: view-in-from-right 260ms var(--ease-drawer) backwards;
 }
 
 .animate-view-from-left {
-  animation: view-in-from-left 260ms var(--ease-drawer) both;
+  animation: view-in-from-left 260ms var(--ease-drawer) backwards;
 }
 
 .segmented-indicator {
@@ -577,7 +577,7 @@
 .collapsible-grid[data-open='true'] {
   grid-template-rows: 1fr;
   opacity: 1;
-  visibility: visible;
+  visibility: inherit;
   transition:
     grid-template-rows 280ms var(--ease-drawer),
     opacity 220ms var(--ease-drawer),

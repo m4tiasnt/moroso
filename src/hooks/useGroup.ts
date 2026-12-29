@@ -49,6 +49,7 @@ export interface UseGroupReturn {
   isOnline: boolean;
   hasPendingWrites: boolean;
   fromCache: boolean;
+  retry: () => void;
   myParticipantId: string | null;
   actorParticipantId: string;
   updateSettings: (updates: UpdateGroupSettingsInput) => Promise<void>;
@@ -111,16 +112,30 @@ export function useGroup(groupId: string | undefined): UseGroupReturn {
   const [movementsPendingWrites, setMovementsPendingWrites] = useState<boolean>(false);
   const [groupFromCache, setGroupFromCache] = useState<boolean>(false);
   const [movementsFromCache, setMovementsFromCache] = useState<boolean>(false);
+  const [retryNonce, setRetryNonce] = useState<number>(0);
 
   const movementsRef = useRef<Movement[]>(movements);
   movementsRef.current = movements;
+  const errorRef = useRef<string | null>(error);
+  errorRef.current = error;
+  const groupRefState = useRef<Group | null>(group);
+  groupRefState.current = group;
 
-  // Monitorear estado de conectividad del navegador
+  const retry = useCallback(() => {
+    setRetryNonce((prev) => prev + 1);
+  }, []);
+
+  // Monitorear estado de conectividad del navegador y reintentar automáticamente si hubo error sin datos
   useEffect(() => {
     if (typeof window === 'undefined') {
       return;
     }
-    const handleOnline = () => setIsOnline(true);
+    const handleOnline = () => {
+      setIsOnline(true);
+      if (errorRef.current && !groupRefState.current) {
+        setRetryNonce((prev) => prev + 1);
+      }
+    };
     const handleOffline = () => setIsOnline(false);
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
@@ -160,6 +175,17 @@ export function useGroup(groupId: string | undefined): UseGroupReturn {
     let cancelled = false;
     let unsubGroup: Unsubscribe | null = null;
     let unsubMovements: Unsubscribe | null = null;
+    let cacheMissTimer: number | null = null;
+    let hasLoadedGroupOnce = false;
+    let hasLoadedMovementsOnce = false;
+    let lastGroupSerialized: string | null = null;
+
+    const clearCacheMissTimer = () => {
+      if (cacheMissTimer !== null) {
+        window.clearTimeout(cacheMissTimer);
+        cacheMissTimer = null;
+      }
+    };
 
     const firestore = db;
 
@@ -177,17 +203,62 @@ export function useGroup(groupId: string | undefined): UseGroupReturn {
             setGroupFromCache(snap.metadata.fromCache);
 
             if (!snap.exists()) {
+              // Si todavía no tenemos caché local del grupo, no mostrar 404 falso:
+              // esperar confirmación del servidor (o informar falta de conexión si está offline).
+              if (snap.metadata.fromCache && !hasLoadedGroupOnce) {
+                if (!readNavigatorOnline()) {
+                  clearCacheMissTimer();
+                  setGroup(null);
+                  setNotFound(false);
+                  setError('Sin conexión para abrir este grupo por primera vez.');
+                  setGroupLoaded(true);
+                  return;
+                }
+                if (cacheMissTimer === null && typeof window !== 'undefined') {
+                  cacheMissTimer = window.setTimeout(() => {
+                    cacheMissTimer = null;
+                    if (cancelled || hasLoadedGroupOnce) return;
+                    setError('La conexión tardó demasiado en responder. Probá de nuevo.');
+                    setGroupLoaded(true);
+                  }, 12_000);
+                }
+                return;
+              }
+              clearCacheMissTimer();
+              lastGroupSerialized = null;
               setGroup(null);
+              setError(null);
               setNotFound(true);
               setGroupLoaded(true);
               return;
             }
 
-            const parsed = GroupSchema.safeParse(snap.data());
+            clearCacheMissTimer();
+            const rawData = snap.data();
+            let serialized: string | null = null;
+            try {
+              serialized = JSON.stringify(rawData);
+            } catch {
+              serialized = null;
+            }
+
+            // Evitar re-parsear y recrear el objeto `group` en ACKs que solo cambian metadata
+            if (
+              hasLoadedGroupOnce &&
+              serialized !== null &&
+              serialized === lastGroupSerialized
+            ) {
+              return;
+            }
+
+            const parsed = GroupSchema.safeParse(rawData);
             if (!parsed.success) {
+              lastGroupSerialized = null;
               setError('Los datos del grupo tienen un formato inválido.');
               setGroup(null);
             } else {
+              lastGroupSerialized = serialized;
+              hasLoadedGroupOnce = true;
               setGroup(parsed.data);
               setNotFound(false);
               setError(null);
@@ -196,6 +267,7 @@ export function useGroup(groupId: string | undefined): UseGroupReturn {
           },
           (err) => {
             if (cancelled) return;
+            clearCacheMissTimer();
             setError(err.message || 'No se pudo cargar el grupo.');
             setGroupLoaded(true);
           }
@@ -210,6 +282,11 @@ export function useGroup(groupId: string | undefined): UseGroupReturn {
             setMovementsPendingWrites(snap.metadata.hasPendingWrites);
             setMovementsFromCache(snap.metadata.fromCache);
 
+            // Omitir re-parseo completo y re-render en snapshots de solo metadata sin cambios
+            if (hasLoadedMovementsOnce && snap.docChanges().length === 0) {
+              return;
+            }
+
             const active: Movement[] = [];
             snap.forEach((docSnap) => {
               const parsed = MovementSchema.safeParse(docSnap.data());
@@ -222,6 +299,7 @@ export function useGroup(groupId: string | undefined): UseGroupReturn {
               }
             });
 
+            hasLoadedMovementsOnce = true;
             setMovements(sortMovementsDesc(active));
             setMovementsLoaded(true);
           },
@@ -234,6 +312,7 @@ export function useGroup(groupId: string | undefined): UseGroupReturn {
       })
       .catch((err: unknown) => {
         if (cancelled) return;
+        clearCacheMissTimer();
         const message =
           err instanceof Error ? err.message : 'No se pudo iniciar la sesión anónima.';
         setError(message);
@@ -243,10 +322,11 @@ export function useGroup(groupId: string | undefined): UseGroupReturn {
 
     return () => {
       cancelled = true;
+      clearCacheMissTimer();
       if (unsubGroup) unsubGroup();
       if (unsubMovements) unsubMovements();
     };
-  }, [groupId]);
+  }, [groupId, retryNonce]);
 
   // Actualiza automáticamente recentGroups cuando carga o cambia el nombre/moneda del grupo
   useEffect(() => {
@@ -392,6 +472,7 @@ export function useGroup(groupId: string | undefined): UseGroupReturn {
     isOnline,
     hasPendingWrites,
     fromCache,
+    retry,
     myParticipantId,
     actorParticipantId,
     updateSettings,

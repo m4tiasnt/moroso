@@ -76,6 +76,8 @@ export function CategoryIcon({
   className = 'h-4 w-4',
   strokeWidth = 2,
 }: CategoryIconProps) {
-  const Icon = CATEGORY_ICON_MAP[name] ?? Tag;
+  const Icon = Object.hasOwn(CATEGORY_ICON_MAP, name)
+    ? CATEGORY_ICON_MAP[name]!
+    : Tag;
   return <Icon className={className} strokeWidth={strokeWidth} aria-hidden="true" />;
 }

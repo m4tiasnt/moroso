@@ -44,6 +44,8 @@ function getDateTimeFormatter(
  * Formatea YYYY-MM-DD en etiqueta corta legible en español ("Hoy", "Ayer", "27 dic").
  */
 export function formatShortDate(isoDate: string): string {
+  if (typeof isoDate !== 'string' || isoDate.length === 0) return '';
+
   const today = getTodayLocalDate();
   if (isoDate === today) return 'Hoy';
 
@@ -53,19 +55,34 @@ export function formatShortDate(isoDate: string): string {
   if (isoDate === yesterday) return 'Ayer';
 
   const parts = isoDate.split('-').map(Number);
-  if (parts.length === 3 && parts.every((n) => Number.isFinite(n))) {
+  if (
+    parts.length === 3 &&
+    parts.every((n) => Number.isInteger(n)) &&
+    parts[0]! >= 1900 &&
+    parts[0]! <= 2200 &&
+    parts[1]! >= 1 &&
+    parts[1]! <= 12 &&
+    parts[2]! >= 1 &&
+    parts[2]! <= 31
+  ) {
     const dateObj = new Date(parts[0]!, parts[1]! - 1, parts[2]!);
-    const sameYear = parts[0] === now.getFullYear();
-    const formatter = getDateTimeFormatter(
-      'es-AR',
-      sameYear ? 'shortDate:currentYear' : 'shortDate:withYear',
-      {
-        day: 'numeric',
-        month: 'short',
-        ...(sameYear ? {} : { year: 'numeric' }),
+    if (!Number.isNaN(dateObj.getTime())) {
+      const sameYear = parts[0] === now.getFullYear();
+      const formatter = getDateTimeFormatter(
+        'es-AR',
+        sameYear ? 'shortDate:currentYear' : 'shortDate:withYear',
+        {
+          day: 'numeric',
+          month: 'short',
+          ...(sameYear ? {} : { year: 'numeric' }),
+        }
+      );
+      try {
+        return formatter.format(dateObj);
+      } catch {
+        return isoDate;
       }
-    );
-    return formatter.format(dateObj);
+    }
   }
 
   return isoDate;
@@ -148,18 +165,21 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
   }
 
   if (typeof document === 'undefined') return false;
+  let textarea: HTMLTextAreaElement | null = null;
   try {
-    const textarea = document.createElement('textarea');
+    textarea = document.createElement('textarea');
     textarea.value = text;
     textarea.setAttribute('readonly', '');
     textarea.style.position = 'fixed';
     textarea.style.opacity = '0';
     document.body.appendChild(textarea);
     textarea.select();
-    const ok = document.execCommand('copy');
-    document.body.removeChild(textarea);
-    return ok;
+    return document.execCommand('copy');
   } catch {
     return false;
+  } finally {
+    if (textarea && textarea.parentNode) {
+      textarea.parentNode.removeChild(textarea);
+    }
   }
 }

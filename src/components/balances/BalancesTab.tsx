@@ -89,6 +89,16 @@ export function BalancesTab({
     setIsClosingSettleSheet(false);
   }, [settlingAction]);
 
+  useEffect(() => {
+    setSettlingAction(null);
+    setExpandedParticipantIds(new Set());
+    setSettledListExpanded(false);
+    setSelectedCurrency('ALL');
+    setBreakdownOpen(false);
+    setHasOpenedBreakdown(false);
+    pendingQuickSettleRef.current = null;
+  }, [group.id]);
+
   const handleConfirmQuickSettle = () => {
     if (!settlingAction || isClosingSettleSheet) {
       return;
@@ -119,6 +129,7 @@ export function BalancesTab({
 
   // Desglose visual discreto y colapsable
   const [breakdownOpen, setBreakdownOpen] = useState(false);
+  const [hasOpenedBreakdown, setHasOpenedBreakdown] = useState(false);
   const [breakdownView, setBreakdownView] = useState<BreakdownView>('CATEGORY');
   const [breakdownDirection, setBreakdownDirection] = useState<'left' | 'right' | null>(null);
   const [breakdownCurrencyState, setBreakdownCurrencyState] = useState<CurrencyCode | null>(null);
@@ -158,9 +169,9 @@ export function BalancesTab({
     return movements
       .filter((m) => m.deletedAt == null)
       .sort((a, b) => {
-        const dateCmp = b.date.localeCompare(a.date);
-        if (dateCmp !== 0) return dateCmp;
-        return b.createdAt.localeCompare(a.createdAt);
+        if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+        if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? 1 : -1;
+        return a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
       });
   }, [movements]);
 
@@ -265,6 +276,17 @@ export function BalancesTab({
 
   // Estadísticas para el desglose visual (solo gastos activos, estrictamente por moneda sin fusionar)
   const breakdown = useMemo(() => {
+    if (effectiveScope !== 'GROUP') {
+      return {
+        totalExpenseCount: 0,
+        currencyExpenseCount: 0,
+        totalOriginalMinor: 0,
+        categories: [],
+        paymentMethods: [],
+        currencies: [],
+      };
+    }
+
     const visibleCurrencies = new Set(visibleBuckets.map((b) => b.currency));
     const activeExpenses = movements.filter(
       (m): m is ExpenseMovement =>
@@ -272,6 +294,25 @@ export function BalancesTab({
         m.type === 'EXPENSE' &&
         (visibleCurrencies.size === 0 || visibleCurrencies.has(m.originalCurrency))
     );
+
+    if (!hasOpenedBreakdown) {
+      let totalOriginalMinor = 0;
+      let currencyExpenseCount = 0;
+      for (const exp of activeExpenses) {
+        if (exp.originalCurrency === breakdownCurrency) {
+          totalOriginalMinor += exp.originalAmountMinor;
+          currencyExpenseCount += 1;
+        }
+      }
+      return {
+        totalExpenseCount: activeExpenses.length,
+        currencyExpenseCount,
+        totalOriginalMinor,
+        categories: [],
+        paymentMethods: [],
+        currencies: [],
+      };
+    }
 
     const methodById = new Map(group.paymentMethods.map((pm) => [pm.id, pm]));
 
@@ -374,7 +415,15 @@ export function BalancesTab({
       paymentMethods,
       currencies,
     };
-  }, [movements, categoryById, group.paymentMethods, visibleBuckets, breakdownCurrency]);
+  }, [
+    effectiveScope,
+    hasOpenedBreakdown,
+    movements,
+    categoryById,
+    group.paymentMethods,
+    visibleBuckets,
+    breakdownCurrency,
+  ]);
 
   const orderedGroupTransfers = useMemo(() => {
     return visibleBuckets.flatMap((b) => b.transfers);
@@ -1388,36 +1437,36 @@ export function BalancesTab({
     );
   };
 
-  const renderGroupDashboard = (buckets: CurrencySettlementBucket[]) => {
-    const isAllSettled = orderedGroupTransfers.length === 0;
-    const isCurrencyFiltered = effectiveSelectedCurrency !== 'ALL';
-    const otherGroupPendingCurrencies =
-      isAllSettled && isCurrencyFiltered
-        ? settlement.buckets
-            .filter(
-              (b) =>
-                b.currency !== effectiveSelectedCurrency && b.transfers.length > 0
-            )
-            .map((b) => b.currency)
-        : [];
+  const unifiedParticipants: UnifiedParticipantRow[] = useMemo(() => {
+    const balanceIndexByBucket = visibleBuckets.map((bucket) => {
+      const balanceByParticipant = new Map(
+        bucket.balances.map((b) => [b.participantId, b])
+      );
+      const transfersByParticipant = new Map<string, SuggestedTransfer[]>();
+      for (const t of bucket.transfers) {
+        const fromList = transfersByParticipant.get(t.fromParticipantId);
+        if (fromList) fromList.push(t);
+        else transfersByParticipant.set(t.fromParticipantId, [t]);
 
-    const unifiedParticipants: UnifiedParticipantRow[] = group.participants
+        if (t.toParticipantId !== t.fromParticipantId) {
+          const toList = transfersByParticipant.get(t.toParticipantId);
+          if (toList) toList.push(t);
+          else transfersByParticipant.set(t.toParticipantId, [t]);
+        }
+      }
+      return { currency: bucket.currency, balanceByParticipant, transfersByParticipant };
+    });
+
+    return group.participants
       .map((participant) => {
         const entries: UnifiedParticipantCurrencyEntry[] = [];
-        for (const bucket of buckets) {
-          const balance = bucket.balances.find(
-            (b) => b.participantId === participant.id
-          );
+        for (const idx of balanceIndexByBucket) {
+          const balance = idx.balanceByParticipant.get(participant.id);
           if (!balance) continue;
-          const transfers = bucket.transfers.filter(
-            (t) =>
-              t.fromParticipantId === participant.id ||
-              t.toParticipantId === participant.id
-          );
           entries.push({
-            currency: bucket.currency,
+            currency: idx.currency,
             balance,
-            transfers,
+            transfers: idx.transfersByParticipant.get(participant.id) ?? [],
           });
         }
 
@@ -1466,6 +1515,20 @@ export function BalancesTab({
         }
         return a.name.localeCompare(b.name, 'es');
       });
+  }, [group.participants, visibleBuckets, myParticipantId]);
+
+  const renderGroupDashboard = (buckets: CurrencySettlementBucket[]) => {
+    const isAllSettled = orderedGroupTransfers.length === 0;
+    const isCurrencyFiltered = effectiveSelectedCurrency !== 'ALL';
+    const otherGroupPendingCurrencies =
+      isAllSettled && isCurrencyFiltered
+        ? settlement.buckets
+            .filter(
+              (b) =>
+                b.currency !== effectiveSelectedCurrency && b.transfers.length > 0
+            )
+            .map((b) => b.currency)
+        : [];
 
     const activeParticipantsList = unifiedParticipants.filter(
       (u) => !u.isAllSettled || u.participantId === myParticipantId
@@ -1628,6 +1691,8 @@ export function BalancesTab({
               onClick={() => {
                 if (breakdownOpen) {
                   setBreakdownDirection(null);
+                } else {
+                  setHasOpenedBreakdown(true);
                 }
                 setBreakdownOpen((prev) => !prev);
               }}

@@ -138,7 +138,11 @@ function escapeCsvCell(value: string): string {
 }
 
 function formatDecimalForCsv(minorUnits: number): string {
-  return fromMinorUnits(minorUnits).toFixed(2);
+  if (!Number.isFinite(minorUnits)) return '0.00';
+  if (Number.isSafeInteger(minorUnits)) {
+    return fromMinorUnits(minorUnits).toFixed(2);
+  }
+  return (minorUnits / 100).toFixed(2);
 }
 
 /**

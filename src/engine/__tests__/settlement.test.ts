@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  GroupSchema,
   MovementSchema,
   type ExpenseMovement,
   type IncomeMovement,
@@ -7,8 +8,9 @@ import {
   type Participant,
   type TransferMovement,
 } from '../../types/domain';
-import { allocateMinorUnits, convertToBaseMinor } from '../money';
+import { allocateMinorUnits, convertToBaseMinor, formatMoney } from '../money';
 import {
+  computeGreedyTransfers,
   computeSettlement,
   type CurrencySettlementBucket,
   type SuggestedTransfer,
@@ -746,5 +748,112 @@ describe('settlement engine', () => {
 
     // Valid movement still passes
     expect(MovementSchema.safeParse(makeExpense({})).success).toBe(true);
+  });
+
+  it('hardens allocateMinorUnits against huge weights and preserves exact sum === totalMinor', () => {
+    // Pesos enormes que antes hacían overflow en (absTotal * weight) -> Infinity
+    const hugeWeights = allocateMinorUnits(10_000, [
+      { participantId: 'p_a', weight: 1e307 },
+      { participantId: 'p_b', weight: 1e307 },
+    ]);
+    expect(hugeWeights).toEqual({ p_a: 5000, p_b: 5000 });
+
+    // Caso de 50 participantes con 0.1 sobre monto grande (sin leftover negativo)
+    const fiftyWeights = Array.from({ length: 50 }, (_, i) => ({
+      participantId: `p_${String(i).padStart(2, '0')}`,
+      weight: 0.1,
+    }));
+    const fiftyTotal = 4_999_999_999_999_999;
+    const fiftyAlloc = allocateMinorUnits(fiftyTotal, fiftyWeights);
+    const fiftySum = Object.values(fiftyAlloc).reduce((acc, v) => acc + v, 0);
+    expect(fiftySum).toBe(fiftyTotal);
+
+    // Exact fast-path con enteros grandes sin deriva flotante
+    const largeExact = allocateMinorUnits(1_000_000_000_000_001, [
+      { participantId: 'p_a', weight: 1_000_000_000_000_000 },
+      { participantId: 'p_b', weight: 1 },
+    ]);
+    expect(largeExact).toEqual({
+      p_a: 1_000_000_000_000_000,
+      p_b: 1,
+    });
+  });
+
+  it('computeGreedyTransfers ignores non-finite balances and never hangs', () => {
+    const result = computeGreedyTransfers(
+      [
+        { participantId: 'p_a', netMinor: Infinity },
+        { participantId: 'p_b', netMinor: -Infinity },
+        { participantId: 'p_c', netMinor: Number.NaN },
+        { participantId: 'p_d', netMinor: 500 },
+        { participantId: 'p_e', netMinor: -500 },
+      ],
+      'ARS',
+      'GLOBAL'
+    );
+    expect(result).toEqual([
+      {
+        fromParticipantId: 'p_e',
+        toParticipantId: 'p_d',
+        amountMinor: 500,
+        currency: 'ARS',
+        liquidityTier: 'GLOBAL',
+      },
+    ]);
+  });
+
+  it('formatMoney never throws on non-safe integers or NaN/Infinity', () => {
+    expect(() => formatMoney(Number.NaN, 'ARS')).not.toThrow();
+    expect(() => formatMoney(Infinity, 'USD')).not.toThrow();
+    expect(() => formatMoney(Number.MAX_SAFE_INTEGER + 1000, 'ARS')).not.toThrow();
+  });
+
+  it('schemas reject unsafe integers / Infinity shares and tolerate null optional profile fields', () => {
+    const unsafeAmount = makeExpense({
+      originalAmountMinor: 1e20,
+      baseAmountMinor: 1e20,
+      payers: [
+        {
+          participantId: 'p_ana',
+          paymentMethodId: 'pm_debit',
+          liquidityTier: 'IMMEDIATE',
+          amountMinor: 1e20,
+        },
+      ],
+    });
+    expect(MovementSchema.safeParse(unsafeAmount).success).toBe(false);
+
+    const infiniteShares = makeExpense({
+      splitMode: 'SHARES',
+      beneficiaries: [{ participantId: 'p_ana', shares: Infinity }],
+    });
+    expect(MovementSchema.safeParse(infiniteShares).success).toBe(false);
+
+    const groupWithNullOptionals = GroupSchema.safeParse({
+      id: 'AbCdEf234567',
+      name: 'Viaje',
+      icon: null,
+      baseCurrency: 'USD',
+      exchangeRates: { USD: 1 },
+      participants: [
+        {
+          id: 'p_ana',
+          name: 'Ana',
+          active: true,
+          paymentAlias: null,
+          paymentAliasUsd: null,
+          createdAt: '2026-01-01T00:00:00Z',
+        },
+      ],
+      paymentMethods: [],
+      categories: [],
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z',
+    });
+    expect(groupWithNullOptionals.success).toBe(true);
+    if (groupWithNullOptionals.success) {
+      expect(groupWithNullOptionals.data.icon).toBeUndefined();
+      expect(groupWithNullOptionals.data.participants[0]?.paymentAlias).toBeUndefined();
+    }
   });
 });

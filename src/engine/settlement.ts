@@ -90,6 +90,8 @@ function buildSplitWeights(
         return { participantId: b.participantId, weight: b.percent ?? 0 };
       case 'SHARES':
         return { participantId: b.participantId, weight: b.shares ?? 0 };
+      default:
+        return { participantId: b.participantId, weight: 1 };
     }
   });
 }
@@ -314,6 +316,7 @@ export function computeGreedyTransfers(
   const creditors: Array<{ participantId: string; amount: number }> = [];
 
   for (const entry of balances) {
+    if (!Number.isFinite(entry.netMinor) || entry.netMinor === 0) continue;
     if (entry.netMinor < 0) {
       debtors.push({ participantId: entry.participantId, amount: -entry.netMinor });
     } else if (entry.netMinor > 0) {
@@ -329,31 +332,58 @@ export function computeGreedyTransfers(
     return compareIds(a.participantId, b.participantId);
   };
 
-  const transfers: SuggestedTransfer[] = [];
+  // Reposiciona únicamente el primer elemento tras reducir su monto (O(N) vs O(N log N))
+  const repositionHead = (list: Array<{ participantId: string; amount: number }>) => {
+    if (list.length <= 1) return;
+    const head = list[0]!;
+    let idx = 1;
+    while (idx < list.length && sortByAmountDescThenId(head, list[idx]!) > 0) {
+      list[idx - 1] = list[idx]!;
+      idx += 1;
+    }
+    list[idx - 1] = head;
+  };
 
-  while (debtors.length > 0 && creditors.length > 0) {
-    debtors.sort(sortByAmountDescThenId);
-    creditors.sort(sortByAmountDescThenId);
+  debtors.sort(sortByAmountDescThenId);
+  creditors.sort(sortByAmountDescThenId);
+
+  const transfers: SuggestedTransfer[] = [];
+  const maxIterations = (debtors.length + creditors.length) * 2 + 10;
+  let iterations = 0;
+
+  while (debtors.length > 0 && creditors.length > 0 && iterations < maxIterations) {
+    iterations += 1;
 
     const debtor = debtors[0]!;
     const creditor = creditors[0]!;
     const settleAmount = Math.min(debtor.amount, creditor.amount);
 
-    if (settleAmount > 0) {
-      transfers.push({
-        fromParticipantId: debtor.participantId,
-        toParticipantId: creditor.participantId,
-        amountMinor: settleAmount,
-        currency,
-        liquidityTier,
-      });
+    if (!Number.isFinite(settleAmount) || settleAmount <= 0) {
+      break;
     }
+
+    transfers.push({
+      fromParticipantId: debtor.participantId,
+      toParticipantId: creditor.participantId,
+      amountMinor: settleAmount,
+      currency,
+      liquidityTier,
+    });
 
     debtor.amount -= settleAmount;
     creditor.amount -= settleAmount;
 
-    if (debtor.amount === 0) debtors.shift();
-    if (creditor.amount === 0) creditors.shift();
+    if (debtor.amount <= 0 || !Number.isFinite(debtor.amount)) {
+      debtors.shift();
+    } else {
+      repositionHead(debtors);
+    }
+
+    if (creditor.amount <= 0 || !Number.isFinite(creditor.amount)) {
+      creditors.shift();
+    } else {
+      repositionHead(creditors);
+    }
   }
 
   return transfers;

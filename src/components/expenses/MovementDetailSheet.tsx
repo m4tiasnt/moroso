@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowDownLeft,
@@ -104,15 +104,28 @@ export function MovementDetailSheet({
   const [receiptError, setReceiptError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<ReceiptDoc | null>(null);
   const [receiptZoomed, setReceiptZoomed] = useState(false);
+  const receiptRequestIdRef = useRef(0);
 
   const isZoomOpen = Boolean(receiptZoomed && receipt && movement);
 
   useEffect(() => {
     if (!isZoomOpen) return;
-    return acquireScrollLock();
+    const releaseScrollLock = acquireScrollLock();
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setReceiptZoomed(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      releaseScrollLock();
+      window.removeEventListener('keydown', handleKeyDown);
+    };
   }, [isZoomOpen]);
 
   useEffect(() => {
+    receiptRequestIdRef.current += 1;
     setConfirmDeleteOpen(false);
     setDeleting(false);
     setReceiptOpen(false);
@@ -156,26 +169,31 @@ export function MovementDetailSheet({
     (id && paymentMethodMap.get(id)) || 'Otro medio';
 
   const handleLoadReceipt = async () => {
-    if (!movement) return;
+    if (!movement || receiptLoading) return;
     if (receipt) {
       setReceiptOpen((prev) => !prev);
       return;
     }
 
+    const requestId = ++receiptRequestIdRef.current;
     setReceiptOpen(true);
     setReceiptLoading(true);
     setReceiptError(null);
     try {
       const doc = await onFetchReceipt(movement.id);
+      if (receiptRequestIdRef.current !== requestId) return;
       if (!doc) {
         setReceiptError('No se encontró el ticket para este movimiento.');
       } else {
         setReceipt(doc);
       }
     } catch {
+      if (receiptRequestIdRef.current !== requestId) return;
       setReceiptError('No pudimos cargar el ticket. Probá de nuevo.');
     } finally {
-      setReceiptLoading(false);
+      if (receiptRequestIdRef.current === requestId) {
+        setReceiptLoading(false);
+      }
     }
   };
 
@@ -232,21 +250,26 @@ export function MovementDetailSheet({
     return null;
   }, [isMultiCurrency, movement, group.exchangeRates]);
 
-  const referenceBaseMinor =
-    movement !== null && referenceRate !== null
-      ? referenceRate === movement.exchangeRate
-        ? movement.baseAmountMinor
-        : convertToBaseMinor(movement.originalAmountMinor, referenceRate)
-      : null;
+  const referenceBaseMinor = useMemo(() => {
+    if (movement === null || referenceRate === null) return null;
+    if (referenceRate === movement.exchangeRate) {
+      return movement.baseAmountMinor;
+    }
+    try {
+      return convertToBaseMinor(movement.originalAmountMinor, referenceRate);
+    } catch {
+      return null;
+    }
+  }, [movement, referenceRate]);
 
-  const ratePairLabel =
-    movement !== null && referenceRate !== null
-      ? formatRatePairLabel(
-          referenceRate,
-          group.baseCurrency,
-          movement.originalCurrency
-        )
-      : '';
+  const ratePairLabel = useMemo(() => {
+    if (movement === null || referenceRate === null) return '';
+    return formatRatePairLabel(
+      referenceRate,
+      group.baseCurrency,
+      movement.originalCurrency
+    );
+  }, [movement, referenceRate, group.baseCurrency]);
 
   const creator = useMemo(() => {
     if (!movement || !movement.createdBy || movement.createdBy === 'anonymous') {
@@ -580,11 +603,15 @@ export function MovementDetailSheet({
                             alt={`Ticket de ${movement.title}`}
                             className="max-h-72 w-full cursor-zoom-in bg-[var(--bg-subtle)] object-contain"
                             onClick={() => setReceiptZoomed(true)}
+                            onError={() => {
+                              setReceipt(null);
+                              setReceiptError('No pudimos mostrar la imagen del ticket.');
+                            }}
                           />
                           <button
                             type="button"
                             onClick={() => setReceiptZoomed(true)}
-                            className="pressable absolute right-2 bottom-2 inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--bg-shell)]/85 px-3 text-xs font-bold text-[var(--fg-shell)] backdrop-blur-sm"
+                            className="pressable absolute right-2 bottom-2 inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--bg-shell)]/90 px-3 text-xs font-bold text-[var(--fg-shell)]"
                             aria-label="Ver ticket grande"
                           >
                             <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />

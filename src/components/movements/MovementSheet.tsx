@@ -284,9 +284,14 @@ function AmountHero({
     parsedRate !== null &&
     parsedRate > 0;
 
-  const baseEquivMinor = showBaseEquiv
-    ? convertToBaseMinor(evalResult.minorUnits, parsedRate)
-    : null;
+  const baseEquivMinor = (() => {
+    if (!showBaseEquiv) return null;
+    try {
+      return convertToBaseMinor(evalResult.minorUnits, parsedRate);
+    } catch {
+      return null;
+    }
+  })();
 
   const hasSubline =
     amountText.trim() !== '' &&
@@ -522,9 +527,15 @@ function SplitEditor({
         hasInvalid = true;
       } else {
         sum += parsed.minor;
+        if (!Number.isSafeInteger(sum)) {
+          hasInvalid = true;
+        }
       }
     }
     const diff = amountMinor - sum;
+    if (!Number.isSafeInteger(diff)) {
+      hasInvalid = true;
+    }
     return { sum, diff, hasInvalid };
   }, [selectedIds, exactInputs, amountMinor]);
 
@@ -1132,9 +1143,16 @@ function MovementSheetForm({
         hasInvalid = true;
       } else {
         sum += parsed.minor;
+        if (!Number.isSafeInteger(sum)) {
+          hasInvalid = true;
+        }
       }
     }
-    return { sum, diff: amountMinor - sum, hasInvalid };
+    const diff = amountMinor - sum;
+    if (!Number.isSafeInteger(diff)) {
+      hasInvalid = true;
+    }
+    return { sum, diff, hasInvalid };
   }, [isMultiPayer, multiPayerIds, multiPayerAmountInputs, amountMinor]);
 
   const togglePanel = (panel: ExpandableSection) => {
@@ -1321,7 +1339,9 @@ function MovementSheetForm({
   const showError = (msg: string, panel?: ExpandableSection) => {
     setErrorMessage(msg);
     if (panel) setActivePanel(panel);
-    scrollBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    const scroller =
+      scrollBodyRef.current?.closest('.overflow-y-auto') ?? scrollBodyRef.current;
+    scroller?.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const validateAndBuildBeneficiaries = (
@@ -1348,6 +1368,9 @@ function MovementSheetForm({
         return { ok: false, message: `El monto exacto de ${name} no es válido.` };
       }
       sum += parsed.minor;
+      if (!Number.isSafeInteger(sum)) {
+        return { ok: false, message: 'La suma de montos exactos excede el rango permitido.' };
+      }
       list.push({ participantId, amountMinor: parsed.minor });
     }
     if (sum !== originalAmountMinor) {
@@ -1408,7 +1431,17 @@ function MovementSheetForm({
           ? parsedRate
           : fallbackRate;
 
-    if (!date.trim()) {
+    const trimmedDate = date.trim();
+    const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmedDate);
+    if (
+      !dateMatch ||
+      Number(dateMatch[1]) < 1900 ||
+      Number(dateMatch[1]) > 2200 ||
+      Number(dateMatch[2]) < 1 ||
+      Number(dateMatch[2]) > 12 ||
+      Number(dateMatch[3]) < 1 ||
+      Number(dateMatch[3]) > 31
+    ) {
       showError('Elegí una fecha válida.', 'more');
       return;
     }

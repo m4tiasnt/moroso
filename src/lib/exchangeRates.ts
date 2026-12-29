@@ -58,7 +58,12 @@ export function toDisplayRate(rateToBase: number, inverted: boolean): number {
  */
 export function fromDisplayRate(displayRate: number, inverted: boolean): number {
   if (!Number.isFinite(displayRate) || displayRate <= 0) return NaN;
-  return inverted ? Number((1 / displayRate).toFixed(8)) : displayRate;
+  if (!inverted) return displayRate;
+  const raw = 1 / displayRate;
+  if (!Number.isFinite(raw) || raw <= 0) return NaN;
+  const rounded = Number(raw.toFixed(8));
+  if (rounded > 0) return rounded;
+  return Number(raw.toPrecision(6));
 }
 
 /**
@@ -86,6 +91,13 @@ export function formatDisplayRateInput(rateToBase: number, inverted: boolean): s
  * - "1 USD = 1.659,5 ARS" (cuando está invertido)
  * - "1 EUR = 1,09 USD" (cuando no está invertido)
  */
+const rateFormatterInverted = new Intl.NumberFormat('es-AR', {
+  maximumFractionDigits: 2,
+});
+const rateFormatterDirect = new Intl.NumberFormat('es-AR', {
+  maximumFractionDigits: 4,
+});
+
 export function formatRatePairLabel(
   rateToBase: number,
   baseCurrency: CurrencyCode,
@@ -96,21 +108,38 @@ export function formatRatePairLabel(
   const target = currency.toUpperCase();
   const inverted = shouldInvertRateDisplay(base, target, rateToBase);
   const displayRate = toDisplayRate(rateToBase, inverted);
-  const formatted = new Intl.NumberFormat('es-AR', {
-    maximumFractionDigits: inverted ? 2 : 4,
-  }).format(displayRate);
+  if (!Number.isFinite(displayRate) || displayRate <= 0) return '';
+  const formatted = (inverted ? rateFormatterInverted : rateFormatterDirect).format(displayRate);
   const leftCode = inverted ? base : target;
   const rightCode = inverted ? target : base;
   return `1 ${leftCode} = ${formatted} ${rightCode}`;
 }
 
-async function fetchWithTimeout(url: string, timeoutMs = FETCH_TIMEOUT_MS): Promise<Response> {
+async function fetchJsonWithTimeout<T>(
+  url: string,
+  options?: { timeoutMs?: number; signal?: AbortSignal }
+): Promise<{ ok: boolean; data: T | null }> {
+  const timeoutMs = options?.timeoutMs ?? FETCH_TIMEOUT_MS;
   const controller = new AbortController();
+  const externalSignal = options?.signal;
+
+  if (externalSignal?.aborted) {
+    controller.abort();
+  }
+  const onExternalAbort = () => controller.abort();
+  externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
+
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(url, { signal: controller.signal });
+    const response = await fetch(url, { signal: controller.signal });
+    if (!response.ok) {
+      return { ok: false, data: null };
+    }
+    const data = (await response.json()) as T;
+    return { ok: true, data };
   } finally {
     clearTimeout(timeoutId);
+    externalSignal?.removeEventListener('abort', onExternalAbort);
   }
 }
 
@@ -119,11 +148,14 @@ function readCache(cacheKey: string): LiveRatesResult | null {
   try {
     const raw = window.localStorage.getItem(cacheKey);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as LiveRatesResult;
+    const parsed = JSON.parse(raw) as LiveRatesResult | null;
     if (
       !parsed ||
+      typeof parsed !== 'object' ||
       typeof parsed.fetchedAt !== 'string' ||
-      typeof parsed.ratesToBase !== 'object'
+      parsed.ratesToBase === null ||
+      typeof parsed.ratesToBase !== 'object' ||
+      Array.isArray(parsed.ratesToBase)
     ) {
       return null;
     }
@@ -142,12 +174,20 @@ function writeCache(cacheKey: string, value: LiveRatesResult): void {
   }
 }
 
-async function fetchArgDollarVenta(dollarType: ArgDollarType): Promise<number | null> {
+async function fetchArgDollarVenta(
+  dollarType: ArgDollarType,
+  signal?: AbortSignal
+): Promise<number | null> {
   try {
-    const res = await fetchWithTimeout(`https://dolarapi.com/v1/dolares/${dollarType}`);
-    if (!res.ok) return null;
-    const data = (await res.json()) as { venta?: number; compra?: number };
-    const value = typeof data.venta === 'number' && data.venta > 0 ? data.venta : data.compra;
+    const res = await fetchJsonWithTimeout<{ venta?: number; compra?: number }>(
+      `https://dolarapi.com/v1/dolares/${dollarType}`,
+      { signal }
+    );
+    if (!res.ok || !res.data || typeof res.data !== 'object') return null;
+    const value =
+      typeof res.data.venta === 'number' && res.data.venta > 0
+        ? res.data.venta
+        : res.data.compra;
     return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;
   } catch {
     return null;
@@ -193,6 +233,7 @@ export async function fetchLiveExchangeRates(
     argDollarType?: ArgDollarType;
     forceRefresh?: boolean;
     ttlMs?: number;
+    signal?: AbortSignal;
   }
 ): Promise<LiveRatesResult> {
   const base = baseCurrency.toUpperCase();
@@ -212,26 +253,45 @@ export async function fetchLiveExchangeRates(
     }
   }
 
+  const allWanted = new Set<string>([
+    ...currenciesToInclude.map((c) => c.toUpperCase()),
+    'USD',
+    'ARS',
+    'BRL',
+    'EUR',
+    'CLP',
+    'UYU',
+    'MXN',
+  ]);
+  const wantsArgDollar =
+    (base === 'USD' && allWanted.has('ARS')) || (base === 'ARS' && allWanted.has('USD'));
+
   const baseLower = base.toLowerCase();
   const url = `https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/${baseLower}.json`;
 
+  // Lanzar DolarApi en paralelo para reducir la latencia máxima a la mitad
+  const argDollarPromise = wantsArgDollar
+    ? fetchArgDollarVenta(argDollarType, options?.signal)
+    : Promise.resolve(null);
+
   let rawPerBase: Record<string, number>;
   try {
-    let response: Response;
+    let response: { ok: boolean; data: Record<string, Record<string, number>> | null };
     try {
-      response = await fetchWithTimeout(url);
+      response = await fetchJsonWithTimeout<Record<string, Record<string, number>>>(url, {
+        signal: options?.signal,
+      });
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') {
         throw new Error('La consulta de cotizaciones tardó demasiado. Intentá de nuevo.');
       }
       throw err;
     }
-    if (!response.ok) {
+    if (!response.ok || !response.data) {
       throw new Error('No pudimos consultar las cotizaciones en este momento.');
     }
 
-    const json = (await response.json()) as Record<string, Record<string, number>>;
-    const parsed = json[baseLower];
+    const parsed = response.data[baseLower];
     if (!parsed || typeof parsed !== 'object') {
       throw new Error('La respuesta de cotizaciones no tuvo el formato esperado.');
     }
@@ -248,17 +308,6 @@ export async function fetchLiveExchangeRates(
   // Nuestro formato interno es: 1 code = (1 / rawPerBase[code]) unidades de baseCurrency
   const ratesToBase: Record<CurrencyCode, number> = { [base]: 1 };
 
-  const allWanted = new Set<string>([
-    ...currenciesToInclude.map((c) => c.toUpperCase()),
-    'USD',
-    'ARS',
-    'BRL',
-    'EUR',
-    'CLP',
-    'UYU',
-    'MXN',
-  ]);
-
   for (const code of allWanted) {
     if (code === base) {
       ratesToBase[code] = 1;
@@ -266,36 +315,34 @@ export async function fetchLiveExchangeRates(
     }
     const unitsPerBase = rawPerBase[code.toLowerCase()];
     if (typeof unitsPerBase === 'number' && Number.isFinite(unitsPerBase) && unitsPerBase > 0) {
-      ratesToBase[code] = Number((1 / unitsPerBase).toFixed(8));
+      const converted = fromDisplayRate(unitsPerBase, true);
+      if (Number.isFinite(converted) && converted > 0) {
+        ratesToBase[code] = converted;
+      }
     }
   }
 
   // Si involucra ARS y USD, enriquecemos con DolarApi (MEP / Blue / Oficial)
   let source = 'Currency API (diaria)';
-  if (base === 'USD' && allWanted.has('ARS')) {
-    const arsPerUsd = await fetchArgDollarVenta(argDollarType);
-    if (arsPerUsd) {
-      ratesToBase.ARS = Number((1 / arsPerUsd).toFixed(8));
-      const label =
-        argDollarType === 'bolsa'
-          ? 'Dólar MEP'
-          : argDollarType === 'blue'
-            ? 'Dólar Blue'
-            : 'Dólar Oficial';
-      source = `Currency API + ${label}`;
-    }
-  } else if (base === 'ARS' && allWanted.has('USD')) {
-    const arsPerUsd = await fetchArgDollarVenta(argDollarType);
-    if (arsPerUsd) {
-      ratesToBase.USD = Number(arsPerUsd.toFixed(4));
-      const label =
-        argDollarType === 'bolsa'
-          ? 'Dólar MEP'
-          : argDollarType === 'blue'
-            ? 'Dólar Blue'
-            : 'Dólar Oficial';
-      source = `Currency API + ${label}`;
-    }
+  const arsPerUsd = await argDollarPromise;
+  if (arsPerUsd && base === 'USD' && allWanted.has('ARS')) {
+    ratesToBase.ARS = fromDisplayRate(arsPerUsd, true);
+    const label =
+      argDollarType === 'bolsa'
+        ? 'Dólar MEP'
+        : argDollarType === 'blue'
+          ? 'Dólar Blue'
+          : 'Dólar Oficial';
+    source = `Currency API + ${label}`;
+  } else if (arsPerUsd && base === 'ARS' && allWanted.has('USD')) {
+    ratesToBase.USD = Number(arsPerUsd.toFixed(4));
+    const label =
+      argDollarType === 'bolsa'
+        ? 'Dólar MEP'
+        : argDollarType === 'blue'
+          ? 'Dólar Blue'
+          : 'Dólar Oficial';
+    source = `Currency API + ${label}`;
   }
 
   const result: LiveRatesResult = {

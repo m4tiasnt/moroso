@@ -118,4 +118,12 @@ describe('evaluateExpression (safe arithmetic parser)', () => {
 
     expect((globalThis as Record<string, unknown>).__hacked).toBeUndefined();
   });
+
+  it('rejects excessively long or deeply nested expressions safely', () => {
+    const tooLong = evaluateExpression('1+'.repeat(150) + '1');
+    expect(tooLong.ok).toBe(false);
+
+    const deeplyNested = evaluateExpression('('.repeat(80) + '1' + ')'.repeat(80));
+    expect(deeplyNested.ok).toBe(false);
+  });
 });

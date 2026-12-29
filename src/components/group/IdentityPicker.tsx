@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { ArrowLeft, ChevronRight, UserPlus } from 'lucide-react';
 import type { Group, Participant } from '../../types/domain';
 import { Collapsible } from '../ui/Collapsible';
@@ -34,6 +34,19 @@ export function IdentityPicker({
   const [paymentAliasUsd, setPaymentAliasUsd] = useState('');
   const [savingAlias, setSavingAlias] = useState(false);
   const [aliasError, setAliasError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setJoiningSelf(false);
+    setNewName('');
+    setSaving(false);
+    setError(null);
+    setSelectedForAlias(null);
+    setHasNavigated(false);
+    setPaymentAlias('');
+    setPaymentAliasUsd('');
+    setSavingAlias(false);
+    setAliasError(null);
+  }, [group.id]);
 
   const handlePickParticipant = (participant: Participant) => {
     const hasAlias = Boolean(

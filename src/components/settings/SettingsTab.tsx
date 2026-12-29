@@ -26,6 +26,7 @@ import {
 } from '../../hooks/useLocalPreferences';
 import {
   fetchLiveExchangeRates,
+  fromDisplayRate,
   shouldInvertRateDisplay,
   type ArgDollarType,
 } from '../../lib/exchangeRates';
@@ -293,10 +294,28 @@ export function SettingsTab({
   const [savingRates, setSavingRates] = useState(false);
   const [fetchingLiveRates, setFetchingLiveRates] = useState(false);
   const [argDollarType, setArgDollarType] = useState<ArgDollarType>('bolsa');
+  const liveRatesAbortRef = useRef<AbortController | null>(null);
+  const updatingParticipantIdsRef = useRef<Set<string>>(new Set());
+
+  const ratesSyncSignature = useMemo(() => {
+    const entries = Object.entries(group.exchangeRates).sort(([a], [b]) =>
+      a < b ? -1 : a > b ? 1 : 0
+    );
+    return JSON.stringify([group.id, group.baseCurrency, entries]);
+  }, [group.id, group.baseCurrency, group.exchangeRates]);
 
   useEffect(() => {
     setRateDrafts(buildRateDrafts(group.baseCurrency, group.exchangeRates));
-  }, [group.baseCurrency, group.exchangeRates]);
+    // Solo resincronizar cuando cambian realmente los valores guardados o el grupo
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ratesSyncSignature]);
+
+  useEffect(() => {
+    return () => {
+      liveRatesAbortRef.current?.abort();
+      liveRatesAbortRef.current = null;
+    };
+  }, [group.id]);
 
   // Cambio de moneda base
   const [changeBaseOpen, setChangeBaseOpen] = useState(false);
@@ -529,11 +548,13 @@ export function SettingsTab({
   };
 
   const handleSaveParticipantEdit = async (participant: Participant) => {
+    if (updatingParticipantIdsRef.current.has(participant.id)) return;
     const trimmed = editingParticipantName.trim();
     if (!trimmed) {
       onToast('El nombre no puede estar vacío');
       return;
     }
+    updatingParticipantIdsRef.current.add(participant.id);
     try {
       await onUpdateParticipant(participant.id, { name: trimmed });
       setEditingParticipantId(null);
@@ -541,10 +562,14 @@ export function SettingsTab({
       onToast('Nombre actualizado');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'No se pudo actualizar');
+    } finally {
+      updatingParticipantIdsRef.current.delete(participant.id);
     }
   };
 
   const handleToggleParticipantActive = async (participant: Participant) => {
+    if (updatingParticipantIdsRef.current.has(participant.id)) return;
+    updatingParticipantIdsRef.current.add(participant.id);
     try {
       await onUpdateParticipant(participant.id, { active: !participant.active });
       onToast(
@@ -554,6 +579,8 @@ export function SettingsTab({
       );
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'No se pudo cambiar el estado');
+    } finally {
+      updatingParticipantIdsRef.current.delete(participant.id);
     }
   };
 
@@ -590,7 +617,12 @@ export function SettingsTab({
         code,
         group.exchangeRates[code]
       );
-      payload[code] = inverted ? Number((1 / parsed).toFixed(8)) : parsed;
+      const converted = fromDisplayRate(parsed, inverted);
+      if (!Number.isFinite(converted) || converted <= 0) {
+        onToast(`Revisá la cotización de ${code}`);
+        return;
+      }
+      payload[code] = converted;
     }
     setSavingRates(true);
     try {
@@ -604,6 +636,7 @@ export function SettingsTab({
   };
 
   const handleFetchLiveRates = async () => {
+    if (fetchingLiveRates) return;
     const rateCodes = Array.from(
       new Set<CurrencyCode>([
         ...Object.keys(group.exchangeRates),
@@ -616,24 +649,35 @@ export function SettingsTab({
       return;
     }
 
+    liveRatesAbortRef.current?.abort();
+    const controller = new AbortController();
+    liveRatesAbortRef.current = controller;
+    const targetBaseCurrency = group.baseCurrency;
+
     setFetchingLiveRates(true);
     try {
-      const live = await fetchLiveExchangeRates(group.baseCurrency, rateCodes, {
+      const live = await fetchLiveExchangeRates(targetBaseCurrency, rateCodes, {
         argDollarType,
         forceRefresh: true,
+        signal: controller.signal,
       });
+      if (controller.signal.aborted) return;
+
       const mergedRates: Record<CurrencyCode, number> = {
-        [group.baseCurrency]: 1,
+        [targetBaseCurrency]: 1,
       };
       for (const [code, raw] of Object.entries(rateDrafts)) {
         const parsed = parsePositiveRate(raw);
         if (parsed !== null) {
           const inverted = shouldInvertRateDisplay(
-            group.baseCurrency,
+            targetBaseCurrency,
             code,
             group.exchangeRates[code]
           );
-          mergedRates[code] = inverted ? Number((1 / parsed).toFixed(8)) : parsed;
+          const converted = fromDisplayRate(parsed, inverted);
+          if (Number.isFinite(converted) && converted > 0) {
+            mergedRates[code] = converted;
+          }
         }
       }
       for (const code of rateCodes) {
@@ -643,16 +687,21 @@ export function SettingsTab({
         }
       }
       await onUpdateExchangeRates(mergedRates);
-      setRateDrafts(buildRateDrafts(group.baseCurrency, mergedRates));
+      if (controller.signal.aborted) return;
+      setRateDrafts(buildRateDrafts(targetBaseCurrency, mergedRates));
       onToast('Cotizaciones actualizadas');
     } catch (err) {
+      if (controller.signal.aborted) return;
       onToast(
         err instanceof Error
           ? err.message
           : 'No se pudieron actualizar las cotizaciones'
       );
     } finally {
-      setFetchingLiveRates(false);
+      if (liveRatesAbortRef.current === controller) {
+        liveRatesAbortRef.current = null;
+        setFetchingLiveRates(false);
+      }
     }
   };
 
@@ -762,23 +811,28 @@ export function SettingsTab({
   };
 
   const handleExportCsv = () => {
-    const csv = buildExpensesCsv(movements, {
-      participants: group.participants,
-      categories: group.categories,
-      paymentMethods: group.paymentMethods,
-      baseCurrency: group.baseCurrency,
-    });
-    const safeName = (group.name.trim() || 'grupo').replace(/\s+/g, '_');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute('download', `${safeName}_gastos.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-    onToast('Archivo CSV descargado');
+    try {
+      const csv = buildExpensesCsv(movements, {
+        participants: group.participants,
+        categories: group.categories,
+        paymentMethods: group.paymentMethods,
+        baseCurrency: group.baseCurrency,
+      });
+      const safeName = (group.name.trim() || 'grupo').replace(/\s+/g, '_');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', `${safeName}_gastos.csv`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      // Diferir revokeObjectURL para no abortar descargas en iOS Safari / WebKit
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      onToast('Archivo CSV descargado');
+    } catch {
+      onToast('No se pudo exportar el archivo CSV');
+    }
   };
 
   const handleLoadAuditLogs = async () => {
@@ -875,8 +929,9 @@ export function SettingsTab({
                     key={opt.id}
                     type="button"
                     aria-pressed={active}
+                    disabled={fetchingLiveRates}
                     onClick={() => setArgDollarType(opt.id)}
-                    className={`pressable relative z-10 min-h-[44px] rounded-full px-3 text-[11px] font-semibold transition-colors duration-150 ${
+                    className={`pressable relative z-10 min-h-[44px] rounded-full px-3 text-[11px] font-semibold transition-colors duration-150 disabled:opacity-50 ${
                       active
                         ? 'text-[var(--fg-primary)]'
                         : 'text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]'

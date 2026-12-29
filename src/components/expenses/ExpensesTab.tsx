@@ -79,6 +79,15 @@ export function ExpensesTab({
   const [paymentMethodFilter, setPaymentMethodFilter] = useState<string>('');
 
   useEffect(() => {
+    setSearch('');
+    setFiltersOpen(false);
+    setParticipantFilter('');
+    setCategoryFilter('');
+    setCurrencyFilter('');
+    setPaymentMethodFilter('');
+  }, [group.id]);
+
+  useEffect(() => {
     if (requestedParticipantFilter) {
       setParticipantFilter(requestedParticipantFilter.participantId);
     }
@@ -126,9 +135,16 @@ export function ExpensesTab({
     const query = search.trim().toLowerCase();
 
     return movements.filter((movement) => {
-      if (participantFilter) {
-        const participants = getMovementParticipantIds(movement);
-        if (!participants.has(participantFilter)) return false;
+      let cachedParticipantIds: Set<string> | null = null;
+      const getIds = () => {
+        if (!cachedParticipantIds) {
+          cachedParticipantIds = getMovementParticipantIds(movement);
+        }
+        return cachedParticipantIds;
+      };
+
+      if (participantFilter && !getIds().has(participantFilter)) {
+        return false;
       }
 
       if (categoryFilter) {
@@ -150,8 +166,7 @@ export function ExpensesTab({
         const inNotes = (movement.notes ?? '').toLowerCase().includes(query);
         let inParticipants = false;
         if (!inTitle && !inNotes) {
-          const ids = getMovementParticipantIds(movement);
-          for (const id of ids) {
+          for (const id of getIds()) {
             const name = participantMap.get(id) ?? '';
             if (name.toLowerCase().includes(query)) {
               inParticipants = true;
@@ -175,16 +190,16 @@ export function ExpensesTab({
   ]);
 
   const groupedByDate = useMemo(() => {
-    const groups: Array<{ date: string; items: Movement[] }> = [];
+    const byDate = new Map<string, Movement[]>();
     for (const movement of filteredMovements) {
-      const last = groups[groups.length - 1];
-      if (last && last.date === movement.date) {
-        last.items.push(movement);
+      const existing = byDate.get(movement.date);
+      if (existing) {
+        existing.push(movement);
       } else {
-        groups.push({ date: movement.date, items: [movement] });
+        byDate.set(movement.date, [movement]);
       }
     }
-    return groups;
+    return Array.from(byDate.entries()).map(([date, items]) => ({ date, items }));
   }, [filteredMovements]);
 
   const getParticipantName = (id: string) => participantMap.get(id) ?? 'Participante';

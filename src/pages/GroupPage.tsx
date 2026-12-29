@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
@@ -20,6 +20,7 @@ import type { TransferPrefill } from '../components/movements/MovementSheet';
 import { BottomSheet } from '../components/ui/BottomSheet';
 import { Collapsible } from '../components/ui/Collapsible';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
+import { ErrorBoundary } from '../components/ui/ErrorBoundary';
 import { GroupIconBadge, ParticipantAvatar } from '../components/ui/ParticipantAvatar';
 import { Toast, type ToastAction } from '../components/ui/Toast';
 import {
@@ -29,13 +30,22 @@ import {
 } from '../data/demoGroup';
 import { convertToBaseMinor } from '../engine/money';
 import type { SuggestedTransfer } from '../engine/settlement';
+import { lazyWithRetry } from '../lib/lazyWithRetry';
 
-const MovementSheet = lazy(() =>
+const MovementSheet = lazyWithRetry(() =>
   import('../components/movements/MovementSheet').then((m) => ({ default: m.MovementSheet }))
 );
-const SettingsTab = lazy(() =>
+const SettingsTab = lazyWithRetry(() =>
   import('../components/settings/SettingsTab').then((m) => ({ default: m.SettingsTab }))
 );
+
+function sortDemoMovementsDesc(movements: ReadonlyArray<Movement>): Movement[] {
+  return [...movements].sort((a, b) => {
+    if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+    if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? 1 : -1;
+    return a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
+  });
+}
 import { useGroup } from '../hooks/useGroup';
 import { useLocalPreferences } from '../hooks/useLocalPreferences';
 import { reconnectFirestore } from '../lib/firebase';
@@ -568,7 +578,7 @@ export function GroupPage({ demoMode = false }: GroupPageProps) {
       localCreatedIdsRef.current.add(created.id);
       setDemoState((prev) => ({
         ...prev,
-        movements: [created, ...prev.movements],
+        movements: sortDemoMovementsDesc([created, ...prev.movements]),
       }));
       highlightMovements([created.id], highlightDelayMs);
       return created;
@@ -606,7 +616,9 @@ export function GroupPage({ demoMode = false }: GroupPageProps) {
       } as Movement;
       setDemoState((prev) => ({
         ...prev,
-        movements: prev.movements.map((m) => (m.id === movementId ? updated : m)),
+        movements: sortDemoMovementsDesc(
+          prev.movements.map((m) => (m.id === movementId ? updated : m))
+        ),
       }));
       return updated;
     },
@@ -917,7 +929,7 @@ export function GroupPage({ demoMode = false }: GroupPageProps) {
           <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
             <button
               type="button"
-              onClick={() => window.location.reload()}
+              onClick={() => live.retry()}
               className="pressable min-h-[48px] rounded-2xl bg-[var(--action-bg)] px-5 text-sm font-bold text-[var(--action-fg)]"
             >
               Reintentar
@@ -936,7 +948,37 @@ export function GroupPage({ demoMode = false }: GroupPageProps) {
   }
 
   if (!group) {
-    return null;
+    return (
+      <div className="min-h-dvh bg-[var(--bg-canvas)] text-[var(--fg-primary)]">
+        <main className="mx-auto flex min-h-dvh max-w-md flex-col items-center justify-center px-4 text-center">
+          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--bg-subtle)] text-[var(--fg-secondary)]">
+            <AlertCircle className="h-6 w-6" />
+          </div>
+          <h1 className="mt-4 text-xl font-bold tracking-[-0.02em]">
+            No pudimos cargar este grupo
+          </h1>
+          <p className="mt-2 text-sm text-[var(--fg-secondary)]">
+            Probá recargar o volvé a tu lista de grupos.
+          </p>
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => live.retry()}
+              className="pressable min-h-[48px] rounded-2xl bg-[var(--action-bg)] px-5 text-sm font-bold text-[var(--action-fg)]"
+            >
+              Reintentar
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('/?choose=1')}
+              className="pressable hover-surface min-h-[48px] rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-5 text-sm font-bold text-[var(--fg-primary)]"
+            >
+              Ver mis grupos
+            </button>
+          </div>
+        </main>
+      </div>
+    );
   }
 
   // Onboarding de identidad (con opción de sumarse al grupo y cargar alias/CBU)
@@ -1162,25 +1204,38 @@ export function GroupPage({ demoMode = false }: GroupPageProps) {
       >
         {activeView === 'settings' ? (
           <div key="settings" className="animate-view-in">
-            <Suspense fallback={null}>
-              <SettingsTab
-                group={group}
-                movements={movements}
-                myParticipantId={myParticipant.id}
-                onChangeIdentity={handleSelectIdentity}
-                onUpdateSettings={handleUpdateSettings}
-                onAddParticipant={handleAddParticipant}
-                onUpdateParticipant={handleUpdateParticipant}
-                onUpsertPaymentMethod={handleUpsertPaymentMethod}
-                onDeletePaymentMethod={handleDeletePaymentMethod}
-                onAddCustomCategory={handleAddCustomCategory}
-                onUpdateExchangeRates={handleUpdateExchangeRates}
-                onChangeBaseCurrency={handleChangeBaseCurrency}
-                onFetchAuditLogs={handleFetchAuditLogs}
-                onResetSandbox={isSandboxGroup ? handleResetSandbox : undefined}
-                onToast={showToast}
-              />
-            </Suspense>
+            <ErrorBoundary
+              compact
+              resetKey={`${group.id}:${activeView}`}
+              onReset={() => setActiveView('summary')}
+            >
+              <Suspense
+                fallback={
+                  <div className="space-y-3" aria-busy="true">
+                    <div className="h-28 animate-pulse rounded-2xl bg-[var(--bg-surface)]" />
+                    <div className="h-44 animate-pulse rounded-2xl bg-[var(--bg-surface)]" />
+                  </div>
+                }
+              >
+                <SettingsTab
+                  group={group}
+                  movements={movements}
+                  myParticipantId={myParticipant.id}
+                  onChangeIdentity={handleSelectIdentity}
+                  onUpdateSettings={handleUpdateSettings}
+                  onAddParticipant={handleAddParticipant}
+                  onUpdateParticipant={handleUpdateParticipant}
+                  onUpsertPaymentMethod={handleUpsertPaymentMethod}
+                  onDeletePaymentMethod={handleDeletePaymentMethod}
+                  onAddCustomCategory={handleAddCustomCategory}
+                  onUpdateExchangeRates={handleUpdateExchangeRates}
+                  onChangeBaseCurrency={handleChangeBaseCurrency}
+                  onFetchAuditLogs={handleFetchAuditLogs}
+                  onResetSandbox={isSandboxGroup ? handleResetSandbox : undefined}
+                  onToast={showToast}
+                />
+              </Suspense>
+            </ErrorBoundary>
           </div>
         ) : (
           <div
@@ -1331,23 +1386,31 @@ export function GroupPage({ demoMode = false }: GroupPageProps) {
         onToast={showToast}
       />
 
-      {/* Sheet unificado de alta/edición de movimientos */}
-      <Suspense fallback={null}>
-        <MovementSheet
-          open={sheetOpen}
-          onClose={handleCloseSheet}
-          group={group}
-          myParticipantId={myParticipant.id}
-          lastPaymentMethodId={lastPaymentMethodId}
-          editingMovement={editingMovement}
-          initialTransfer={transferPrefill}
-          onCreateMovement={handleCreateMovement}
-          onUpdateMovement={handleUpdateMovement}
-          onPaymentMethodUsed={handlePaymentMethodUsed}
-          onToast={showToast}
-          onViewMovement={setDetailMovement}
-        />
-      </Suspense>
+      {/* Sheet unificado de alta/edición de movimientos (solo monta su chunk al abrirlo) */}
+      {sheetOpen && (
+        <ErrorBoundary
+          overlay
+          resetKey={`${group.id}:${editingMovement?.id ?? 'new'}`}
+          onReset={handleCloseSheet}
+        >
+          <Suspense fallback={null}>
+            <MovementSheet
+              open={sheetOpen}
+              onClose={handleCloseSheet}
+              group={group}
+              myParticipantId={myParticipant.id}
+              lastPaymentMethodId={lastPaymentMethodId}
+              editingMovement={editingMovement}
+              initialTransfer={transferPrefill}
+              onCreateMovement={handleCreateMovement}
+              onUpdateMovement={handleUpdateMovement}
+              onPaymentMethodUsed={handlePaymentMethodUsed}
+              onToast={showToast}
+              onViewMovement={setDetailMovement}
+            />
+          </Suspense>
+        </ErrorBoundary>
+      )}
 
       {isSandboxGroup && (
         <ConfirmDialog

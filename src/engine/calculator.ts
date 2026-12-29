@@ -185,14 +185,25 @@ class ExpressionParser {
     return left;
   }
 
+  private static readonly MAX_RECURSION_DEPTH = 64;
+  private depth = 0;
+
   private parseUnary(): number {
-    const next = this.peek();
-    if (next?.type === 'OP' && (next.value === '+' || next.value === '-')) {
-      this.consume();
-      const operand = this.parseUnary();
-      return next.value === '-' ? -operand : operand;
+    this.depth += 1;
+    if (this.depth > ExpressionParser.MAX_RECURSION_DEPTH) {
+      throw new CalculatorParseError('SYNTAX_ERROR', 'Expresión demasiado anidada.');
     }
-    return this.parsePrimary();
+    try {
+      const next = this.peek();
+      if (next?.type === 'OP' && (next.value === '+' || next.value === '-')) {
+        this.consume();
+        const operand = this.parseUnary();
+        return next.value === '-' ? -operand : operand;
+      }
+      return this.parsePrimary();
+    } finally {
+      this.depth -= 1;
+    }
   }
 
   private parsePrimary(): number {
@@ -235,6 +246,8 @@ class ExpressionParser {
  * Evalúa una expresión aritmética de forma segura (sin eval ni new Function)
  * y devuelve el resultado en minor units (centavos enteros) o un error tipado.
  */
+const MAX_EXPRESSION_LENGTH = 200;
+
 export function evaluateExpression(input: string): CalculatorResult {
   const trimmed = input.trim();
   if (!trimmed) {
@@ -242,6 +255,13 @@ export function evaluateExpression(input: string): CalculatorResult {
       ok: false,
       error: 'EMPTY_EXPRESSION',
       message: 'La expresión está vacía.',
+    };
+  }
+  if (trimmed.length > MAX_EXPRESSION_LENGTH) {
+    return {
+      ok: false,
+      error: 'SYNTAX_ERROR',
+      message: 'La expresión es demasiado larga.',
     };
   }
 
